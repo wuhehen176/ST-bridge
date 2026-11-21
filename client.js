@@ -424,7 +424,10 @@ function needsRestart(status) {
           },
           inputCleanup: {
             enabled: form.inputCleanupEnabled,
-            tags: form.inputCleanupTags.split(/[\n,]+/).map(item => item.trim()).filter(Boolean),
+            tags: form.inputCleanupTags
+              .split(/[\n,，、;；]+/)
+              .map(item => item.trim().replace(/^<\/?/, '').replace(/\/?>$/, ''))
+              .filter(Boolean),
           },
           snapshotDiff: {
             enabled: form.snapshotEnabled,
@@ -749,7 +752,7 @@ function needsRestart(status) {
             h('input', { className: 'bbh-input', type: 'number', min: 0, max: 2, value: form.transientRetry, onChange: e => setField('transientRetry', e.target.value) })),
           h(Check, { checked: form.allowRemote, onChange: value => setField('allowRemote', value), label: '允许绑定非本机地址', hint: '仅在设置了桥接令牌且网络隔离时使用。' }),
           h(Check, { checked: form.inputCleanupEnabled, onChange: value => setField('inputCleanupEnabled', value), label: '桥接侧清理完整标签块', hint: '兜底处理绕过浏览器适配的请求；只删完整成对标签，孤立/跨消息保留并记录。' }),
-          h(Field, { label: '清理标签', hint: `用逗号分隔。默认 ${form.defaultInputCleanupTags.join(', ') || '由服务端提供'}。` },
+          h(Field, { label: '清理标签', hint: `用逗号分隔，支持中文标签。默认 ${form.defaultInputCleanupTags.join(', ') || '由服务端提供'}。` },
             h('input', { className: 'bbh-input', value: form.inputCleanupTags, onChange: e => setField('inputCleanupTags', e.target.value) })),
           h('div', { className: 'bbh-grid2' },
             h(Field, { label: '追加包装格式', hint: 'nonce = 短分隔符；tagged = 原 ST_BRIDGE_MESSAGE。' },

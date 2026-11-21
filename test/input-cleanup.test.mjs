@@ -14,6 +14,11 @@ test('only complete tag pairs are removed, attributes and case included', () => 
   assert.equal(result.removed_blocks, 2)
 })
 
+test('unicode tag names are cleaned', () => {
+  assert.equal(cleanTagBlocks('A<雪 class="x">X</雪>B', '雪').text, 'AB')
+  assert.equal(cleanTagBlocks('A<雨>X</雨>B', '雨').text, 'AB')
+})
+
 test('orphan or truncated tags keep their body and are reported', () => {
   const open = cleanTagBlocks('A<bbi_image>{"summary":1}B', 'bbi_image')
   assert.equal(open.text, 'A<bbi_image>{"summary":1}B')

@@ -70,6 +70,9 @@ test('sanitizeSettings validates and normalizes panel fields', () => {
     assert.equal(filled.settings.systemSnapshot.mode, 'filled')
     const invalid = sanitizeSettings({ systemSnapshot: { mode: 'bogus' } }, config)
     assert.equal(invalid.settings.systemSnapshot.mode, 'native')
+    const cleanup = sanitizeSettings({ inputCleanup: { tags: ['<雪>', 'rain'] } }, config)
+    assert.deepEqual(cleanup.settings.inputCleanup.tags, ['雪', 'rain'])
+    assert.throws(() => sanitizeSettings({ inputCleanup: { tags: ['bad tag'] } }, config), /标签名无效/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
