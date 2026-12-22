@@ -7,6 +7,15 @@ import test from 'node:test'
 import { PanelController, applyPersistedSettings, registerPanelRpc, sanitizeSettings } from '../lib/panel.js'
 import { apply, normalizeConfig } from '../index.js'
 
+test('content matching is opt-in and survives partial settings updates', () => {
+  const config = normalizeConfig({})
+  assert.equal(config.snapshotDiff.matchContent, false)
+  const { settings: saved } = sanitizeSettings({ snapshotDiff: { matchContent: true } }, config)
+  assert.equal(normalizeConfig(saved).snapshotDiff.matchContent, true)
+  assert.equal(sanitizeSettings({ snapshotDiff: { enabled: true } }, saved).settings.snapshotDiff.matchContent, true)
+  assert.throws(() => sanitizeSettings({ snapshotDiff: { matchContent: 'yes' } }, config))
+})
+
 function tempDir() {
   return mkdtempSync(join(tmpdir(), 'bbh-panel-'))
 }
@@ -116,6 +125,9 @@ test('PanelController saves, redacts token, and reloads persisted settings', () 
     assert.equal(saved.restart_required, true)
     assert.equal(config.port, 43211)
     assert.equal(config.authToken, 'secret-token')
+    chats.push({ chatId: 'one', snapshot: { turn: 1 } }, { chatId: 'two', sharedChats: { a: { snapshot: {} } } }, { chatId: 'three' })
+    assert.deepEqual(panel.status().chats.map(chat => chat.has_snapshot), [true, true, false])
+    chats.length = 0
     assert.equal(panel.status().service.authTokenSet, true)
     assert.equal(panel.status().service.clientEndpoints[0].id, 'phone-test')
     assert.deepEqual(panel.status().service.defaults.inputCleanupTags, ['bbi_image'])
@@ -436,4 +448,29 @@ test('rotate_auth_token returns the new value once and persists it', async () =>
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('host and panel agree on timeout boundaries and retain different invalid-value handling', () => {
+  const config = normalizeConfig({})
+  assert.equal(config.requestTimeoutMs, 1_800_000)
+  assert.equal(config.toolWaitTimeoutMs, 0)
+  for (const key of ['requestTimeoutMs', 'toolWaitTimeoutMs']) {
+    for (const value of [5000, 86_400_000]) {
+      assert.equal(normalizeConfig({ [key]: value })[key], value)
+      assert.equal(sanitizeSettings({ [key]: value }, config).settings[key], value)
+    }
+    assert.equal(normalizeConfig({ [key]: 86_400_001 })[key], 86_400_000)
+    assert.throws(() => sanitizeSettings({ [key]: 86_400_001 }, config))
+  }
+})
+
+test('tool policy and callback wait limit round trip in panel settings', () => {
+  const config = normalizeConfig({})
+  const clientEndpoints = [{ id: 'db', label: 'DB', toolPolicy: 'external' }]
+  const saved = sanitizeSettings({ toolWaitTimeoutMs: 8000, clientEndpoints }, config).settings
+  assert.equal(normalizeConfig(saved).toolWaitTimeoutMs, 8000)
+  assert.equal(saved.clientEndpoints[0].toolPolicy, 'external')
+  assert.equal(sanitizeSettings({ toolWaitTimeoutMs: 0 }, saved).settings.toolWaitTimeoutMs, 0)
+  assert.throws(() => sanitizeSettings({ toolWaitTimeoutMs: 4999 }, config))
+  assert.throws(() => sanitizeSettings({ clientEndpoints: [{ ...clientEndpoints[0], toolPolicy: 'mix' }] }, config))
 })

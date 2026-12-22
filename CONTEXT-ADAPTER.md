@@ -130,7 +130,13 @@ scope 重新安装。
 "inputCleanup": { "enabled": true, "tags": ["bbi_image"] }
 ```
 
-## 快照差分（0.6.5）
+## 快照差分
+
+差分前用当前 DSH 会话的 `surface.nodes` 和 `eventAt` 核对上一轮消息及连续差分所依赖的消息。历史日志里仍有记录不代表模型当前可见。缺少节点时返回 `session-compacted`，接口不可用或读取异常分别返回 `surface-unavailable`、`surface-read-failed`。这些情况均发送全文。依赖超过 128 条时全量刷新一次，避免依赖列表无限增长。
+
+开启按内容匹配时，普通文本按角色、名称和块内容与上一轮比较，跳过 system 和带图片的消息。成对 KEEP 只保护覆盖的块，建议用空行隔开保护区与可裁剪内容。
+
+### 未开启按内容匹配时的标记模式
 
 用专属随机标记切块，下一轮只删除与上一轮**开头/结尾完整相同**的块，中间保留。
 没有标记时退化为消息级前后缀；任何不确定都整段发送。
@@ -198,13 +204,14 @@ scope 重新安装。
 - 标记只在传输层存在，进模型前剥掉；
 - 块首写 `<<<STB-KEEP>>>` 可把该块加入白名单：前后缀裁剪会停在它之前/之后，永不删除该块；符号同样在发送前剥掉；
 - 配对写 `<<<STB-KEEP>>> ... <<<STB-/KEEP>>>` 可固定两者之间的全部块（可跨多个 auto 段落或 marker 块）；只有开符号时仍只固定开符号所在块，孤立闭符号只剥离、不固定；
-- 只删完整、配对、nonce 一致的前后块；
+- 默认只裁剪首尾。开启“按内容去重”（`matchContent: true`）后，在上一轮同一角色、同一名称的消息中按块哈希匹配，允许换位和跨消息移动。每份旧内容最多抵扣一次，保留新增副本及其原始顺序。
+- 按内容去重时，system 消息、带图片的消息和最后一条 user 消息的最后一个段落（marker 模式为最后一个块）保留。其他位置的常驻指令请用 KEEP 保护。依赖顺序、删除或完整结构的材料请关闭按内容去重。
+- 自动分段支持 LF 和 CRLF。旧快照缺少发言人哈希时先完整发送一轮。
 - 孤立/嵌套/块外有正文 → 整条消息不参与，整段发送；
 - 快照只存 Hash，不存正文；
 - 只在同一 session、上一轮成功、上一条消息仍存在于 DSH 历史时启用；
 - 压缩/重启/回退 → `session-compacted`，整段发送；
 - 裁剪会移除本轮全部 user 消息 → `no-user-after-trim`，整段发送；
-- 分歧默认 `full`，可选 `branch`；
 - 响应 `bridge.dynamic_diff` 给出 `status / mode / trimmed_messages / trimmed_blocks / trimmed_chars / kept_chars`。
 
 配置：
@@ -212,11 +219,11 @@ scope 重新安装。
 ```json
 "snapshotDiff": {
   "enabled": true,
+  "matchContent": false,
   "mode": "auto",
   "maxBlockChars": 2000,
   "marker": "9F3C7A1E5B2D",
-  "clients": ["shujuku", "yuzi-phone"],
-  "onDivergence": "full"
+  "clients": ["shujuku", "yuzi-phone"]
 }
 ```
 
@@ -771,3 +778,23 @@ HTTP 接口使用与桥接相同的认证及 Origin 检查：
 桥接通过 DSH `attachments.admitPromptContent` 准入图片，再把 text+image 一起交给 Agent。模型不支持视觉时会返回上游错误。
 
 输出图尚未实现；assistant 的图片块仍不会回传给酒馆。
+
+## 本轮 Layout 输入包 v1
+
+仅在 generate 绑定 moss-layout-spec、桥接声明 layout_inputs.version 为 1 并且有本轮目标标识时发送。柏宝绘用当前清洗后的目标文本、固定角色库、完整相容图册和本轮选择范围组装独立字段。它不进入固定规则或消息正文。旧宿主以及普通 tag、nl 和其他 Skill 使用原协议。
+
+图册图片会话前缀与本地文字缓存分别确认。首次传静态原文及 SHA-256，随后可仅传摘要。缓存缺失时 layout_inputs_required 允许用同一请求补发原内容一次。正文、动态许可、数量、方向和模式仍逐轮提供。冷却放宽重新生成白名单。只有宿主明确锁定画风才在输入包中提供 style，世界书画风仍由模型选择。
+
+绑定的工作目录可用固定文件 `moss_capabilities.json` 声明 `{"layout_inputs":{"version":1,"enabled":true}}`。Bridge 还检查 moss_turn.py，只有文件声明缺失才兼容 Skill 正文中的 --bundle。禁用、配置无效或版本不符时不建包。诊断行 [layout_inputs] 只记录状态和请求摘要前缀。ready 表示成功，missing_payload、workspace_mismatch、unsupported、tool_missing、content_mismatch 分别表示缺请求字段、工作区不匹配、协议不可用、缺工具或消息不一致。无包时不可复用旧轮。
+
+Bridge 在绑定端点的工作目录下生成 .moss 数据。turn 引用只用于当前请求，包含请求身份与输入指纹。不从历史记录恢复冷却，不自动继承临时衣着或动作。正文和角色库是本地明文，避免把 .moss、.moss_atlas、工作草稿和响应加入版本库。现阶段不自动清理。输入不一致时按原生格式返回全文。
+
+## MOSS 原生成品直交 v1
+
+仅柏宝绘 generate 在绑定目录、Skill 标记和输入包都有效且 moss_capabilities.json 的 layout_delivery 明确启用 version 1 时生效。直交声明不从聊天内容推断。其余任务继续走原协议。
+
+每次生成独立随机标识，和作用域、目标、请求与各输入摘要一起确定目录。命令 check --publish 只校验本轮 response.txt，成功原子写入 ready.sha256。可选 dialogues.json 用于按读序独立对照发言。重查先废止旧回执。失败不发布，不使用最新文件猜测结果。
+
+短回执 MOSS_OK 后跟冒号和 16 位小写十六进制字符。Bridge 使用待处理记录中的标识和当前端点目录，调用用户目录下 .dsh/skills/moss-layout-spec/scripts/moss_native.py 复验。Windows 使用用户目录下 miniconda3/python.exe，其他系统使用 /usr/bin/python3。仅用固定路径和隔离模式，不接受请求中的脚本或成品路径。超时 15 秒，单文件上限 2,000,000 字节。
+
+首次请求和恢复均经复验后写入完整结果缓存。重复成功请求复用该结果。回执、文件或校验异常返回 502，不将错误标记当成成品。DSH 会话内保留短回执，API 返回原生内容，usage 保留模型实际消耗。文件以本地明文保存。

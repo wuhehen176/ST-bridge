@@ -242,3 +242,58 @@ test('an oversized single line is split by sentence boundary', () => {
   assert.equal(blocks[0].start, 0)
   assert.equal(blocks[blocks.length - 1].end, text.length)
 })
+
+const content = { mode: 'auto', matchContent: true }
+function compare(previous, current, options = content) {
+  return diffAgainstSnapshot(current, {
+    mode: options.mode, marker: options.marker, messages: snapshotOf(previous, options),
+  }, options)
+}
+const user = text => msg('user', text)
+const history = (text, name) => ({ ...msg('assistant', text), name })
+
+test('content matches moved paragraphs, internal islands and a rolling window', () => {
+  const lines = Array.from({ length: 51 }, (_, i) => 'line ' + (i + 1))
+  for (const [before, after, expected] of [
+    ['A\n\nB\n\nC', 'B\n\nC\n\nA\n\nnext', 'next'],
+    ['A\n\nB\n\nC', 'X\n\nB\n\nY', 'X\n\nY'],
+    [lines.slice(0, 50).join('\r\n\r\n'), lines.slice(1).join('\n\n'), 'line 51'],
+  ]) {
+    assert.deepEqual(compare([user(before)], [user(after)]).messages.map(m => m.text), [expected])
+  }
+})
+
+test('content consumes matching occurrences once across messages with the same speaker', () => {
+  const before = [history('A\n\nB', 'one'), user('go')]
+  const after = [history('B', 'one'), history('A\n\nA', 'one'), history('A', 'two'), user('A\n\ngo')]
+  const result = compare(before, after)
+  assert.deepEqual(result.messages.map(m => m.text), ['A', 'A', 'A\n\ngo'])
+  assert.equal(result.diagnostic.trimmed_blocks, 2)
+  assert.deepEqual(compare([history('A', 'one'), user('old')], [history('A', 'two'), user('new')],
+    { mode: 'auto' }).messages.map(m => m.text), ['A', 'new'])
+})
+
+test('content respects KEEP ranges, image messages and the complete final long instruction', () => {
+  const last = 'x'.repeat(140)
+  const image = { ...user('image'), images: [{}] }
+  const before = [image, user('A\n\nB\n\nC\n\n' + last)]
+  const next = [image, user('C\n\n<<<STB-KEEP>>>A\n\nB<<<STB-/KEEP>>>\n\n' + last)]
+  const result = compare(before, next, { ...content, maxBlockChars: 64 })
+  assert.deepEqual(result.messages.map(m => m.text), ['image', 'A\n\nB\n\n' + last])
+})
+
+test('marker content keeps malformed messages and repeated final commands', () => {
+  const options = { mode: 'marker', marker: MARKER, matchContent: true }
+  const bad = user(B + 'oops')
+  const result = compare([bad, user(wrap('A', 'B', 'go'))], [bad, user(wrap('B', 'A', 'go'))], options)
+  assert.deepEqual(result.messages.map(m => m.text), [bad.text, 'go'])
+  assert.equal(result.diagnostic.ambiguous_messages, 1)
+})
+
+test('edge matching handles Windows blank lines and honors custom block limits', () => {
+  const options = { mode: 'auto', maxBlockChars: 64 }
+  for (const prefix of ['head\r\n\r\n', 'x'.repeat(64)]) {
+    const result = compare([user(prefix + 'old')], [user(prefix + 'new')], options)
+    assert.equal(result.messages[0].text, 'new')
+  }
+})

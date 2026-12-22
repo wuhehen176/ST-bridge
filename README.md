@@ -51,14 +51,15 @@ ST-bridge 是供柏宝绘、玉子手机、数据库等酒馆插件调用的本�
 | 文件 | 作用 |
 | --- | --- |
 | `index.js` | DSH 插件入口，读取配置、启动 43121 端口 |
-| `lib/engine/` | 会话创建/恢复、上下文分类、发送、等待、分支、幂等（`index.js` 类壳，`*-methods.js` 分组） |
+| `lib/engine/` | 会话调度与幂等。`generation.js` 负责生成，`recovery.js` 恢复 DSH 请求 |
 | `lib/context.js` | 消息规范化、前缀 diff、首次/追加/重建提示词 |
 | `lib/session-protocol.js` | `dsh_session` 校验、固定规则格式化、稳定 session ID、采样参数 |
 | `lib/turn.js` | 从 DSH 事件日志提取最终回答与 usage |
 | `lib/store.js` | `chat_id -> session_id` 映射和 `request_id` 记录的持久化 |
-| `lib/server.js` | OpenAI 兼容 HTTP/SSE 层 |
-| `lib/external-tools.js` | 客户端工具注册、异步等待回填、会话隔离与幂等 |
-| `lib/panel.js` | DSH 设置页 Host RPC、设置持久化、scope/规则/危险操作 |
+| `lib/server.js`、`lib/http-response.js` | 请求路由与鉴权、JSON 和 SSE 响应 |
+| `lib/external-tools.js` | 外部工具执行、等待回填、会话隔离与幂等 |
+| `lib/tool-*.js` | 工具协议与策略、注册、诊断 |
+| `lib/panel.js`、`lib/panel-*.js` | DSH 设置页 RPC 和操作、配置校验与持久化、模型和工作区查询 |
 | `client/` | DSH 设置页源码（入口、面板、插件页、helpers、theme） |
 | `client.js` | 由 `npm run build:client` 生成的浏览器 bundle |
 | `install.mjs` | 安装到当前 DSH profile |
@@ -161,9 +162,19 @@ Cordis 配置而未保存到本地设置，先通过 DSH 桥接设置页保存�
 
 ## DSH 设置面板
 
-重启后，DSH「设置」里会出现「ST-bridge」页，包含：
+0.20.0 整理生成、恢复、工具、HTTP 响应和设置面板代码。沿用原有配置、会话记录与接口格式，无需迁移。
 
-- **服务**：监听地址、端口、桥接令牌、设备配对、CORS、`allowLegacyPlain`、
+0.19.1 每次请求最多可声明 128 个外部工具。工具回填兼容 `tools: null`，校验失败时提示实际数量、类型或出错的数组位置。
+
+0.19.0 在「会话管理 → 工具详情」查看当前 Agent 工具、最近调用和回填状态。遇到超时或中断，先核对插件实际执行结果，再解除等待。可在「插件接入」限制工具类型，在「服务」单独设置回填超时。默认沿用原行为。详见[外部工具与中断处理](EXTERNAL-TOOLS.md#中断处理)。
+
+0.18.0 柏宝绘绑定 MOSS v9 时可启用[原生成品直交](CONTEXT-ADAPTER.md#moss-原生成品直交-v1)。复验通过后才缓存并返回全文。
+
+0.17.1 适配 DSH NEXT 2.0.28 的系统消息校验。桥接为每个系统段提供稳定的数字顺序，避免写入 `system/message` 时因缺少 `order` 而失败。无需重置会话或更新酒馆扩展。
+
+0.17.0 将 ST-bridge 设置分为五页，沿用原配置和会话记录。
+
+- **服务**：监听地址、端口、桥接令牌、设备配对、CORS、允许的插件 ID、
   请求超时、请求体上限。修改地址或端口时可点「保存并重启」，也可保存后单独重启。
 - **插件接入**：每个插件条目可单独选择模型（按 Provider 分组）、Agent 预设、
   工作区 cwd 和默认 `max_tokens`；留空跟随 DSH 当前默认。还可以填“固定
@@ -175,11 +186,11 @@ Cordis 配置而未保存到本地设置，先通过 DSH 桥接设置页保存�
   `sync_rules` 为准，切换聊天 ID 不再新建会话；快照仍按聊天分别记录，前两轮
   `generate` 发送完整上下文，第三轮起才做增量。切换开关会清掉该插件旧窗口；
   关闭后各聊天从新会话开始，不会恢复旧窗口。
-- **会话绑定**：默认按 `client_id + chat_id + task_id` 列出绑定，支持筛选、允许
-  client_id 列表、查看当前固定规则、清除规则、重置绑定。开启持续会话的插件只按
+- **会话管理** 按插件和关键词筛选，每页 20 条。展开操作可查看固定规则或重置绑定。开启持续会话的插件只按
   `client_id` 共用一个窗口，重置任一聊天会清掉该插件共享窗口并影响所有聊天。
   重置不删除 DSH 会话历史。
-- **高级**：折叠区包含运行诊断、危险操作和原始设置 JSON。运行诊断显示运行状态、
+- **上下文** 集中设置快照差分、标签清理、系统段更新和固定预设。按内容去重默认关闭，详见 [快照差分](CONTEXT-ADAPTER.md#快照差分065)。
+- **高级** 包含会话恢复、追加消息格式、旧插件兼容、运行诊断、危险操作和原始设置 JSON。运行诊断显示运行状态、
   scope/会话数、capabilities、日志路径与最近日志；危险操作可停止/启动/重启桥接、
   清空全部绑定，清空需要输入 `RESET`，停止前会二次确认；原始设置可直接编辑
   `settings.json` 对应的 JSON，不展示真实 token。
@@ -559,8 +570,7 @@ curl -s http://127.0.0.1:43121/v1/chat/completions \
 }
 ```
 
-`dsh-default` 映射到 DSH 当前选择的模型通道；如果桥接配置里写了
-`provider`/`model`，则使用配置值。
+使用 `dsh-default` 时，优先使用插件接入中指定的模型，留空跟随 DSH 当前选择。
 
 ### `POST /v1/chat/completions`
 
@@ -683,7 +693,7 @@ curl -s http://127.0.0.1:43121/v1/bridge/reset \
 
 有些插件（例如玉子手机的 API 预设）只能填 URL / Key / 模型，无法发送
 `dsh_session`。桥接默认拒绝这类请求；如果在设置面板显式开启兼容模式，可以把
-它们归入一个固定的本机 scope：
+它们归入指定的插件和任务，并在缺少聊天 ID 时使用默认值。
 
 ```text
 plainCompat.enabled = true
@@ -695,9 +705,9 @@ plainCompat.taskId   = default
 行为：
 
 - 只对**不带** `dsh_session` 的 `POST /v1/chat/completions` 生效；
-- 自动补 `protocol_version:1`、`action:generate`、`fixed_message_count:0`，
+- 自动补 `protocol_version:1`、`action:generate`，固定规则条数默认为 0，
   并按 `chat_id + messages` 生成稳定的 `request_id`；
-- 所有普通请求共用这一个持久会话；
+- 优先采用请求自带的聊天 ID，缺失时才使用 `plainCompat.chatId`；
 - `stream: true` 会返回 SSE，其余返回普通 JSON；
 - 显式带 `dsh_session` 的请求不受影响。
 

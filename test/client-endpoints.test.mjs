@@ -36,8 +36,65 @@ test('registered static clients override explicit chat IDs only when selected', 
     const adapted = await adaptBody({ ...options, body: { ...database, dsh_session: session },
       autoInject: { enabled: true, prefix: 'stb-', overrideChatId: enabled, clients: ['shujuku'] } })
     const actual = JSON.parse(adapted.body.custom_include_body).dsh_session
+    assert.equal(adapted.preview.chat_id_source, enabled ? '覆盖名单' : '请求自带')
     assert.equal(actual.chat_id, enabled ? 'stb-chat-one' : 'static-chat')
   }
+})
+
+test('Tavern generation prefers the explicit session, body or forwarded header ID to the current chat', async () => {
+  for (const endpoint of [base, database.custom_url]) {
+    const scope = { protocol_version: 1, request_id: 'request-in-progress' }
+    const cases = [
+      [{ dsh_session: { ...scope, chatId: 'plugin-session' }, chat_id: 'body-id' }, 'plugin-session'],
+      [{ dsh_session: { ...scope, chat_id: ' ' }, chat_id: 'body-id' }, 'body-id'],
+      [{ conversation_id: 'conversation-id' }, 'conversation-id'],
+      [{ metadata: { chat_id: 'metadata-id' } }, 'metadata-id'],
+      [{}, 'header-id'],
+    ]
+    for (const [include, expected] of cases) {
+      const result = await adaptBody({ ...options, body: {
+        ...database, custom_url: endpoint, custom_include_body: JSON.stringify(include),
+        custom_include_headers: '{"X-Conversation-ID":"header-id"}',
+      } })
+      const resolved = JSON.parse(result.body.custom_include_body).dsh_session
+      assert.equal(resolved.chat_id, expected)
+      assert.equal(resolved.request_id, include.dsh_session?.request_id)
+      assert.equal(result.preview.chat_id, expected)
+      assert.equal(result.preview.chat_id_source, '请求自带')
+    }
+  }
+  const outsideChat = await adaptBody({ ...options, chatId: '', body: {
+    ...database, custom_url: base, custom_include_body: '{"chat_id":"legacy-id"}',
+  } })
+  assert.equal(outsideChat, null)
+})
+
+test('Tavern extension reads actual Fetch headers and only fills missing IDs for generation', async () => {
+  const url = `${database.custom_url}/chat/completions`
+  const sent = []
+  const host = { location: { href: origin, origin }, async fetch(_input, init) {
+    sent.push(JSON.parse(init.body))
+    return new Response('{}')
+  } }
+  const dispose = installAdapter(host, {
+    enabled: () => true, base: () => base, selections: () => ({}), entries: () => [],
+    autoInject: () => options.autoInject, chatId: () => options.chatId, resolveEndpoint,
+  })
+  try {
+    await host.fetch(url, { method: 'POST', headers: { 'X-Chat-ID': 'fetch-header-id' }, body: JSON.stringify({ messages }) })
+    assert.equal(sent.at(-1).dsh_session.chat_id, 'fetch-header-id')
+
+    const missingId = { protocol_version: 1, client_id: 'shujuku', request_id: 'request-in-progress' }
+    await host.fetch(url, { method: 'POST', body: JSON.stringify({ messages, dsh_session: missingId }) })
+    assert.equal(sent.at(-1).dsh_session.chat_id, 'stb-chat-one')
+    assert.equal(sent.at(-1).dsh_session.request_id, 'request-in-progress')
+
+    for (const action of ['sync_rules', 'reset']) {
+      const control = { ...missingId, action }
+      await host.fetch(url, { method: 'POST', body: JSON.stringify({ messages, dsh_session: control }) })
+      assert.deepEqual(sent.at(-1).dsh_session, control)
+    }
+  } finally { dispose() }
 })
 
 test('dedicated generation preserves plugin scope on generic and routed endpoints, direct and proxied', async () => {

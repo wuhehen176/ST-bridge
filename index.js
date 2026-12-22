@@ -17,7 +17,7 @@ import { BridgeStore } from './lib/store.js'
 import { normalizeSnapshotMarker } from './lib/snapshot-diff.js'
 import { normalizeSystemSnapshotMode } from './lib/system-snapshot.js'
 import { clientEndpoints } from './lib/client-endpoints.js'
-import { DEFAULT_INPUT_CLEANUP_TAGS, DEFAULT_PORT } from './lib/defaults.js'
+import { DEFAULT_INPUT_CLEANUP_TAGS, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT_MS, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS } from './lib/defaults.js'
 import { clampInteger, ensureDir } from './lib/util.js'
 
 export const name = 'ST-bridge'
@@ -58,7 +58,8 @@ function normalizeConfig(raw) {
     provider: typeof config.provider === 'string' ? config.provider.trim() : '',
     model: typeof config.model === 'string' ? config.model.trim() : '',
     maxTokens: clampInteger(config.maxTokens, 1, Number.MAX_SAFE_INTEGER),
-    requestTimeoutMs: clampInteger(config.requestTimeoutMs, 5_000, 24 * 60 * 60 * 1000) ?? 30 * 60 * 1000,
+    toolWaitTimeoutMs: config.toolWaitTimeoutMs ? clampInteger(config.toolWaitTimeoutMs, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS) ?? 0 : 0,
+    requestTimeoutMs: clampInteger(config.requestTimeoutMs, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS) ?? DEFAULT_REQUEST_TIMEOUT_MS,
     maxBodyBytes: clampInteger(config.maxBodyBytes, 1024, 256 * 1024 * 1024) ?? 32 * 1024 * 1024,
     authToken: typeof config.authToken === 'string' ? config.authToken.trim() : '',
     corsOrigins: Array.isArray(config.corsOrigins) ? config.corsOrigins.map(String) : undefined,
@@ -101,6 +102,7 @@ function normalizeConfig(raw) {
     },
     snapshotDiff: {
       enabled: config.snapshotDiff?.enabled === true,
+      matchContent: config.snapshotDiff?.matchContent === true,
       mode: config.snapshotDiff?.mode === 'marker' ? 'marker' : 'auto',
       marker: normalizeSnapshotMarker(config.snapshotDiff?.marker),
       maxBlockChars: clampInteger(config.snapshotDiff?.maxBlockChars, 64, 20000) ?? 2000,

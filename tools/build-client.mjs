@@ -1,9 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS, TOOL_POLICIES } from '../lib/defaults.js'
 
+const defaults = { MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS, TOOL_POLICIES }
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const modules = ['theme.js', 'helpers.js', 'endpoints.js', 'panel.js', 'index.js']
+const modules = ['theme.js', 'helpers.js', 'endpoints.js', 'tools.js', 'sessions.js', 'context.js', 'panel.js', 'index.js']
 const check = process.argv.includes('--check')
 
 const parts = modules.map(name => {
@@ -15,11 +17,11 @@ const output = `window.__ModuleLoader__.load({
   id: 'ST-bridge',
   factory(require) {
     const __modules = {}
-    const __cache = {}
+    const __cache = { './defaults.js': { exports: ${JSON.stringify(defaults)} } }
 ${parts.join('\n')}
     function __localRequire(id) {
-      if (!__modules[id]) return require(id)
       if (__cache[id]) return __cache[id].exports
+      if (!__modules[id]) return require(id)
       const module = { exports: {} }
       __cache[id] = module
       __modules[id](module, module.exports, __localRequire)

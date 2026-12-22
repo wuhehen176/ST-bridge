@@ -1,6 +1,6 @@
 {
   "name": "ST-bridge",
-  "version": "0.16.10",
+  "version": "0.20.0",
   "private": true,
   "type": "module",
   "description": "DSH persistent Agent session bridge for Tavern plugins",
@@ -66,6 +66,6 @@
     "deploy:check": "node deploy.mjs --check",
     "build:client": "node tools/build-client.mjs",
     "test": "node --test test/*.test.mjs",
-    "check": "node tools/build-client.mjs --check && node --check client.js && node --check client/index.js && node --check client/panel.js && node --check client/endpoints.js && node --check client/helpers.js && node --check client/theme.js && node --check index.js && node --check lib/engine.js && node --check lib/engine/index.js && node --check lib/engine/helpers.js && node --check lib/engine/session-methods.js && node --check lib/engine/protocol-methods.js && node --check lib/engine/dsh-methods.js && node --check lib/server.js && node --check lib/panel.js"
+    "check": "node tools/build-client.mjs --check && node tools/check-syntax.mjs"
   }
 }

@@ -99,6 +99,41 @@ test('bridge setup keeps preset tools, strips runtime contexts, and injects fixe
   assert.deepEqual(external.tools, [{ name: 'caller_tool' }])
 })
 
+test('DSH system updates keep JSON-safe stable section orders across both assembly hooks', async () => {
+  const engine = engineWithPresets()
+  const id = 'session-st-order'
+  const runtime = engine.runtimeFor(id, [{ type: 'spec', role: 'system', text: '{{literal}}' }])
+  Object.assign(runtime, {
+    protocol: true, skillText: 'skill', dynamicSystem: [{ role: 'system', text: 'world' }],
+    managedPreset: { id: 'demo', hash: 'demo', texts: [{ text: 'preset' }] },
+  })
+  const listeners = new Map()
+  engine.installHooks({ on: (name, fn) => listeners.set(name, fn) }, runtime)
+  const source = { sections: [
+    { name: 'deployment:persona-prefix', order: 0, text: 'prefix' },
+    { name: 'deployment:persona-suffix', order: 10200, text: 'suffix' },
+  ] }
+  const local = await listeners.get('system-prompt/assemble')({}, {}, async () => source)
+  const global = engine.augmentProtocolAssembly(local, id)
+  assert.deepEqual(global.sections, local.sections)
+  const sections = global.sections
+  assert.deepEqual(sections.map(s => s.name), [
+    'deployment:persona-prefix', 'deployment:persona-suffix', 'st-bridge:fixed-preset',
+    'st-bridge:skill', 'st-bridge:fixed-rules', 'st-bridge:dynamic-system', 'st-bridge:turn-policy',
+  ])
+  // DSH persists order even when an extension omitted it from the presentation.
+  const metadata = sections.map(({ name, order }) => ({ name, order }))
+  assert.deepEqual(JSON.parse(JSON.stringify(metadata)), metadata)
+  assert.ok(sections.every((s, i) => Number.isFinite(s.order) && (!i || s.order > sections[i - 1].order)))
+  assert.equal(sections[4].interpolate, false)
+  assert.match(sections[4].text, /{{literal}}/)
+  runtime.skillText = ''
+  runtime.managedPreset = null
+  const next = engine.augmentProtocolAssembly(source, id)
+  assert.deepEqual(next.sections.slice(2), sections.slice(4))
+  assert.equal(engine.augmentProtocolAssembly({ sections: [] }, 'session-st-restored').sections[0].order, sections.at(-1).order)
+})
+
 test('per-plugin model, preset, cwd and max tokens override DSH defaults', async () => {
   const mounted = []
   const ctx = {

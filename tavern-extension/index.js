@@ -1,5 +1,5 @@
 import { yaml } from '/lib.js'
-import { installAdapter, localBase, PreviewCopies, scopeKey, validateMaterialsPolicy, mergeMaterialsPolicies } from './core.js?v=0.4.7'
+import { installAdapter, localBase, PreviewCopies, scopeKey, validateMaterialsPolicy, mergeMaterialsPolicies } from './core.js?v=0.4.8'
 
 const KEY = 'st_bridge_context_v1'
 const ctx = () => window.SillyTavern.getContext()
@@ -188,8 +188,8 @@ function mount() {
     <button type="button" class="menu_button" data-id="pair-cancel">取消等待</button>
     <pre data-id="pair-status" style="white-space:pre-wrap;max-height:160px;overflow:auto"></pre>
     <small>在电脑的 ST-bridge 面板生成配对码。提交后回到电脑批准，设备令牌会自动保存。</small></details>
-    <details class="stbc-box"><summary>按酒馆聊天自动隔离 DSH 会话</summary>
-    <label class="stbc-check"><input type="checkbox" data-id="auto-enabled"><span>自动注入 dsh_session / 改写 chat_id</span></label>
+    <details class="stbc-box"><summary>会话与手动令牌</summary>
+    <label class="stbc-check"><input type="checkbox" data-id="auto-enabled"><span>自动补齐会话信息</span></label>
     <small>插件专属地址自带插件身份。下方的默认 client_id 用于未提供 dsh_session 的通用 /v1 请求。</small>
     <label class="stbc-field">通用地址的默认 client_id<input class="text_pole" data-id="auto-client" placeholder="yuzi-phone"></label>
     <label class="stbc-field">默认 task_id<input class="text_pole" data-id="auto-task" placeholder="default"></label>
@@ -200,15 +200,17 @@ function mount() {
       <label class="stbc-field" style="flex:1;min-width:120px">固定规则条数<input class="text_pole" type="number" min="0" max="4" data-id="auto-fixed-count"></label>
       <label class="stbc-field" style="flex:1;min-width:120px">固定规则类型<input class="text_pole" data-id="auto-fixed-types" placeholder="prefix"></label>
     </div>
-    <small>chat_id = 前缀 + 当前酒馆聊天 ID。空 chat_id 或宏未展开时不会注入。改写只对列出的 client 生效，柏宝绘不受影响。</small></details>
+    <small>普通生成缺少 ID 时使用前缀和当前聊天 ID。仅覆盖名单中的插件会改写已有 ID，专属会话沿用插件提供的 ID。</small>
     <label class="stbc-field">桥接令牌<input class="text_pole" type="password" autocomplete="off" data-id="token" aria-describedby="stbc-token-help"></label>
-    <small class="stbc-hint" id="stbc-token-help">配对后自动使用设备令牌。手动填写仅在当前页面有效。</small>
+    <small class="stbc-hint" id="stbc-token-help">配对后自动使用设备令牌。手动填写仅在当前页面有效。</small></details>
     <label class="stbc-field">请求范围<select class="text_pole" data-id="scope"></select></label>
+    <small class="stbc-hint" data-id="chat-origin"></small>
     <label class="stbc-field">规则档位<select class="text_pole" data-id="profile"></select></label>
     <button type="button" class="menu_button" data-id="load">读取规则档位</button>
     <button type="button" class="menu_button" data-id="confirm-profile" hidden>更新所选档位</button>
     <p class="stbc-feedback" data-id="profile-status" role="status"></p>
-    <details class="stbc-box"><summary>全局世界书排除</summary>
+    <details class="stbc-box"><summary>世界书与内容筛选</summary>
+    <details><summary>全局世界书排除</summary>
     <label class="stbc-check"><input type="checkbox" data-id="global-material-enabled"><span>启用全局排除</span></label>
     <small>适用于此桥接的所有插件和聊天，与当前范围的名单叠加。世界书触发沿用酒馆规则。名单保存在当前设备。</small>
     <button type="button" class="menu_button" data-id="global-edit-excluded">编辑全局整本排除名单</button><div data-id="global-excluded-chips"></div>
@@ -216,7 +218,7 @@ function mount() {
     <button type="button" class="menu_button" data-id="global-add-pattern">添加全局条目名规则</button><div data-id="global-pattern-chips"></div>
     <small>只清理发送副本中可准确识别的动态 system 世界书条目；不拦截其它 API 地址，不修改原书。</small>
     <pre data-id="global-material-status" style="white-space:pre-wrap"></pre></details>
-    <details class="stbc-box"><summary>当前范围的世界书与清洗</summary>
+    <details><summary>当前范围的世界书与清洗</summary>
     <small data-id="material-scope"></small>
     <label class="stbc-check"><input type="checkbox" data-id="material-enabled"><span>启用当前范围的筛选与清洗</span></label>
     <div class="stbc-group"><b>世界书排除</b>
@@ -229,9 +231,11 @@ function mount() {
     <small>发送副本移除成对标签及内容；孤立标签只移除标签本身。bbi_image 内置启用。</small></div>
     <small>只排除完整且唯一匹配的动态世界书条目。固定规则、聊天正文和原世界书都保留。</small>
     <pre data-id="material-status" style="white-space:pre-wrap"></pre></details>
-    <details><summary>发送预览</summary>
+    </details>
+    <details class="stbc-box"><summary>请求诊断</summary>
     <label class="stbc-field">发送记录<select class="text_pole" data-id="attempt"></select></label>
     <p class="stbc-feedback" data-id="status" role="status"></p>
+    <details><summary>发送预览</summary>
     <pre data-id="preview" style="white-space:pre-wrap;max-height:400px;overflow:auto"></pre></details>
     <details data-id="copy-details"><summary>发送副本与清理差异</summary>
     <small>副本记录浏览器发出的内容。历史和规则由 DSH 桥接继续处理。最多保留最近两份，每份上限 200 万字符，刷新后清空。</small>
@@ -244,7 +248,8 @@ function mount() {
     <button type="button" class="menu_button" data-id="receipts">读取收件记录</button>
     <p class="stbc-feedback" data-id="receipt-status" role="status"></p>
     <pre data-id="receipt-list" style="white-space:pre-wrap;max-height:400px;overflow:auto"></pre></details>
-    <details><summary>导入规则档位</summary>
+    </details>
+    <details class="stbc-box"><summary>导入规则档位</summary>
     <small>保存到桥接的档位库，不写入聊天。</small>
     <textarea class="text_pole" rows="8" data-id="import" placeholder='{"version":1,"profiles":[]}'></textarea>
     <button type="button" class="menu_button" data-id="save">校验并覆盖桥接档位库</button>
@@ -529,6 +534,11 @@ function mount() {
     const attempts = [...previews.values()].filter(p => p.scope === lastScope).reverse()
     if (!attempts.some(p => p.trace_id === lastTrace)) lastTrace = attempts[0]?.trace_id || ''
     const current = previews.get(lastTrace)
+    const received = current?.receipt?.chat_id
+    field('chat-origin').textContent = current
+      ? [`发送 ID ${current.chat_id}（${current.chat_id_source || '请求'}）`,
+          received && received !== current.chat_id ? `桥接收到 ${received}` : ''].filter(Boolean).join(' · ')
+      : ''
     choices(field('attempt'), attempts.length
       ? attempts.map(p => [p.trace_id, `${p.sent_at.slice(11, 19)} · ${p.request_id || p.trace_id} · ${p.responseStatus || '等待中'}`])
       : [['', '暂无发送记录']], lastTrace)

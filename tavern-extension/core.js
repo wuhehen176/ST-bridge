@@ -384,8 +384,19 @@ export async function sourceParts(messages, entries) {
   return parts
 }
 
+function firstChatId(...values) {
+  return values.find(value => typeof value === 'string' && value.trim())?.trim()
+}
+
+function requestChatId(body, forwardedHeaders, requestHeaders) {
+  const names = ['x-chat-id', 'x-st-bridge-chat-id', 'x-conversation-id', 'x-sillytavern-chat-id']
+  return firstChatId(body.chat_id, body.chatId, body.conversation_id, body.conversationId,
+    body.metadata?.chat_id, body.metadata?.chatId,
+    ...names.map(name => forwardedHeaders?.get(name)), ...names.map(name => requestHeaders?.get(name)))
+}
+
 /** Returns null for any non-matching destination; the caller must forward the original unchanged. */
-export async function adaptBody({ url, pageOrigin, body, base, parseObject = JSON.parse, selections = {}, entries = [], materials, autoInject = {}, chatId = '', deviceToken = '', resolveEndpoint, authorization = '' }) {
+export async function adaptBody({ url, pageOrigin, body, base, parseObject = JSON.parse, selections = {}, entries = [], materials, autoInject = {}, chatId = '', deviceToken = '', resolveEndpoint, authorization = '', requestHeaders }) {
   const configured = localBase(base)
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
   const target = destination(url, pageOrigin, body, configured)
@@ -398,15 +409,15 @@ export async function adaptBody({ url, pageOrigin, body, base, parseObject = JSO
   let session = effective.dsh_session ?? effective.dshSession ?? effective.metadata?.dsh_session ?? effective.metadata?.dshSession
   // Controls own their exact session/scope and rules. Only supply pairing credentials;
   // do not apply chat rewrites, material filtering or generation profiles to them.
-  if (session?.protocol_version === 1 && typeof session.chat_id === 'string' && session.chat_id
-    && ['sync_rules', 'reset'].includes(session.action)) {
+  if (session?.action && session.action !== 'generate') {
     return deviceToken ? { body: envelope, preview: null, deviceToken } : null
   }
+  const forwardedHeaders = proxy && envelope.custom_include_headers
+    ? new Headers(parseObject(envelope.custom_include_headers)) : undefined
   let route
   if (target.id) {
     if (typeof resolveEndpoint !== 'function') throw new Error('插件专属地址需要新版手机扩展，请先连接桥接读取接入清单')
-    const headers = proxy && envelope.custom_include_headers ? parseObject(envelope.custom_include_headers) : {}
-    const auth = Object.entries(headers).find(([key]) => key.toLowerCase() === 'authorization')?.[1]
+    const auth = forwardedHeaders?.get('authorization') || requestHeaders?.get('authorization')
     route = await resolveEndpoint(target.id, { base: `${new URL(actual).origin}/v1`, authorization: deviceToken ? `Bearer ${deviceToken}` : auth || authorization })
     if (!route || route.id !== target.id) throw new Error(`未登记的插件接入：${target.id}`)
     if (route.enabled === false) throw new Error(`插件接入已停用：${target.id}`)
@@ -419,46 +430,45 @@ export async function adaptBody({ url, pageOrigin, body, base, parseObject = JSO
   if (dedicated && (typeof session.chat_id !== 'string' || !session.chat_id.trim())) {
     throw new Error('专属会话必须由插件提供有效 chat_id，不能用酒馆聊天 ID 代替')
   }
+  // Retain the existing opt-in rewrite for clients with static presets.
+  const rewriteChat = injectedChatId && auto.overrideChatId === true && Array.isArray(auto.clients)
+    && auto.clients.includes(route?.id ?? session?.client_id)
+  const suppliedChatId = firstChatId(session?.chat_id, session?.chatId) ?? requestChatId(effective, forwardedHeaders, requestHeaders)
+  const resolvedChatId = dedicated ? session.chat_id : rewriteChat ? injectedChatId : suppliedChatId ?? injectedChatId
   if (route) {
     const declared = [session?.client_id, session?.clientId, effective.client_id, effective.clientId].filter(value => value !== undefined && value !== null && value !== '')
     if (declared.some(value => value !== route.id)) throw new Error('接入地址与请求client_id冲突，请为各插件使用独立预设')
-    // Preserve plugin-owned scopes so generate matches its untouched sync/reset.
-    const rewriteChat = injectedChatId && auto.overrideChatId === true && Array.isArray(auto.clients) && auto.clients.includes(route.id)
-    const routedChat = dedicated ? session.chat_id : rewriteChat ? injectedChatId : session?.chat_id || session?.chatId || injectedChatId
-    if (!routedChat) throw new Error('插件专属地址需要当前酒馆聊天ID，请开启自动聊天隔离或由插件提供chat_id')
+    if (!resolvedChatId) throw new Error('插件专属地址需要当前酒馆聊天ID，请开启自动聊天隔离或由插件提供chat_id')
     session = {
-      ...session, protocol_version: session?.protocol_version ?? 1, client_id: route.id, chat_id: routedChat,
+      ...session, protocol_version: session?.protocol_version ?? 1, client_id: route.id, chat_id: resolvedChatId,
       task_id: session?.task_id ?? session?.taskId ?? effective.task_id ?? route.taskId ?? 'default',
       action: session?.action ?? 'generate', fixed_message_count: session?.fixed_message_count ?? 0,
       fixed_message_types: session?.fixed_message_types ?? [],
     }
     effective.dsh_session = session
     include.dsh_session = session
-  } else if (injectedChatId && safeChatId) {
-    if (session && !dedicated && auto.overrideChatId === true && Array.isArray(auto.clients) && auto.clients.includes(session.client_id)) {
-      // Rewrite the constant chat_id sent by static presets into a per-chat scope.
-      session = { ...session, chat_id: injectedChatId }
-      effective.dsh_session = session
-      include.dsh_session = session
-    } else if (!session) {
-      const allowedTypes = ['prefix', 'spec', 'contract', 'check']
-      const requestedCount = Number.isInteger(auto.fixedMessageCount) ? Math.max(0, Math.min(4, auto.fixedMessageCount)) : 0
-      const fixedTypes = Array.isArray(auto.fixedMessageTypes)
-        ? auto.fixedMessageTypes.map(String).filter((type, index, list) => allowedTypes.includes(type) && list.indexOf(type) === index).slice(0, requestedCount)
-        : []
-      const fixedCount = Math.min(requestedCount, fixedTypes.length)
-      session = {
-        protocol_version: 1,
-        client_id: String(auto.clientId || 'yuzi-phone'),
-        chat_id: injectedChatId,
-        task_id: String(auto.taskId || 'default'),
-        action: 'generate',
-        fixed_message_count: fixedCount,
-        fixed_message_types: fixedTypes,
-      }
-      effective.dsh_session = session
-      include.dsh_session = session
+  } else if (session && resolvedChatId && resolvedChatId !== session.chat_id) {
+    session = { ...session, chat_id: resolvedChatId }
+    effective.dsh_session = session
+    include.dsh_session = session
+  } else if (!session && injectedChatId) {
+    const allowedTypes = ['prefix', 'spec', 'contract', 'check']
+    const requestedCount = Number.isInteger(auto.fixedMessageCount) ? Math.max(0, Math.min(4, auto.fixedMessageCount)) : 0
+    const fixedTypes = Array.isArray(auto.fixedMessageTypes)
+      ? auto.fixedMessageTypes.map(String).filter((type, index, list) => allowedTypes.includes(type) && list.indexOf(type) === index).slice(0, requestedCount)
+      : []
+    const fixedCount = Math.min(requestedCount, fixedTypes.length)
+    session = {
+      protocol_version: 1,
+      client_id: String(auto.clientId || 'yuzi-phone'),
+      chat_id: resolvedChatId,
+      task_id: String(auto.taskId || 'default'),
+      action: 'generate',
+      fixed_message_count: fixedCount,
+      fixed_message_types: fixedTypes,
     }
+    effective.dsh_session = session
+    include.dsh_session = session
   }
   if (!session || session.protocol_version !== 1 || typeof session.chat_id !== 'string' || !session.chat_id) return null
   if ((session.action || 'generate') !== 'generate') return null // sync/reset keep their original contract
@@ -494,11 +504,12 @@ export async function adaptBody({ url, pageOrigin, body, base, parseObject = JSO
   const selection = selections[scope]
   const context = { version: 1, profile_id: typeof selection === 'string' ? selection : selection?.id || 'original', sources,
     ...(selection?.hash ? { profile_hash: selection.hash } : {}) }
-  context.transport = { version: 1, adapter_version: '0.4.7', trace_id: traceId(), messages_digest: await messagesDigest(messages) }
+  context.transport = { version: 1, adapter_version: '0.4.8', trace_id: traceId(), messages_digest: await messagesDigest(messages) }
   const next = proxy
     ? { ...envelope, messages, custom_include_body: JSON.stringify({ ...include, ...(Object.hasOwn(include, 'messages') ? { messages } : {}), dsh_context: context }) }
     : { ...body, messages, dsh_session: session, dsh_context: context }
   const preview = {
+    chat_id_source: dedicated ? '专属会话' : rewriteChat ? '覆盖名单' : suppliedChatId ? '请求自带' : '当前聊天',
     scope, client_id: session.client_id || 'baibai-image', chat_id: session.chat_id, task_id: session.task_id || 'default',
     profile_id: context.profile_id, materials_mode: filtered.audit.removed_chars || policy.tags.length ? 'client-filtered' : 'keep-all',
     trace_id: context.transport.trace_id, messages_digest: context.transport.messages_digest,
@@ -532,11 +543,13 @@ export function installAdapter(host, options) {
     }
     if (method !== 'POST') return forward()
     if (!(url.origin === host.location.origin && ['/api/backends/chat-completions/generate', '/api/backends/chat-completions/status'].includes(url.pathname)) && !destination(url.href, host.location.origin, {}, base)) return forward()
+    const chatId = options.chatId?.() ?? ''
+    const requestHeaders = new Headers(init?.headers ?? request?.headers)
     const text = typeof init?.body === 'string' ? init.body : init?.body === undefined && request ? await request.clone().text() : null
     if (!text) return forward()
     let body
     try { body = JSON.parse(text) } catch { return forward() }
-    const result = await adaptBody({ url: url.href, pageOrigin: host.location.origin, body, base, parseObject: options.parseObject, selections: options.selections(), entries: options.entries(), materials: options.materials, autoInject: options.autoInject?.() ?? {}, chatId: options.chatId?.() ?? '', deviceToken: options.deviceToken?.() ?? '', resolveEndpoint: options.resolveEndpoint, authorization: new Headers(init?.headers ?? request?.headers).get('authorization') || '' })
+    const result = await adaptBody({ url: url.href, pageOrigin: host.location.origin, body, base, parseObject: options.parseObject, selections: options.selections(), entries: options.entries(), materials: options.materials, autoInject: options.autoInject?.() ?? {}, chatId, deviceToken: options.deviceToken?.() ?? '', resolveEndpoint: options.resolveEndpoint, requestHeaders })
     if (!result) return forward()
     if (!result.preview) {
       const outgoingInit = { ...init, method: 'POST', body: JSON.stringify(result.body) }

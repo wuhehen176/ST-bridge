@@ -11,7 +11,9 @@ const CSS = `
 .bbh-tab.is-on { background:var(--bbh-accent-soft); color:var(--bbh-accent); opacity:1; font-weight:600; }
 .bbh-card { display:grid; gap:12px; padding:14px; border:1px solid var(--bbh-line); border-radius:12px; min-width:0; }
 .bbh-card-title { margin:0; font-size:14px; font-weight:600; }
-.bbh-box { display:grid; gap:10px; }
+.bbh-box { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
+.bbh-box + .bbh-box { border-top:1px solid var(--bbh-line); padding-top:14px; }
+.bbh-actions > input[readonly] { flex:1 1 240px; min-width:0; }
 .bbh-note { margin:0; font-size:12px; opacity:.58; }
 .bbh-grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .bbh-field { display:grid; gap:4px; min-width:0; align-content:start; }
@@ -53,9 +55,10 @@ const CSS = `
 .bbh-kv > span:nth-child(even) { overflow-wrap:anywhere; }
 .bbh-danger-card { border-color:rgba(229,72,77,.35); }
 .bbh-danger-card .bbh-card-title { color:var(--bbh-danger); }
-.bbh-fold summary { cursor:pointer; opacity:.7; font-size:12px; }
-.bbh-fold[open] summary { margin-bottom:8px; }
-@media (max-width:640px) { .bbh-grid2 { grid-template-columns:1fr; } .bbh-item { flex-direction:column; } .bbh-item-actions { justify-content:flex-start; } }
+.bbh-fold > summary { cursor:pointer; font-weight:500; padding:4px 0; }
+.bbh-fold[open] > :not(summary) { margin-top:10px; }
+.bbh-fold { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:640px) { .bbh-tab { padding:7px 5px; } .bbh-grid2 { grid-template-columns:1fr; } .bbh-item { flex-direction:column; } .bbh-item-actions { justify-content:flex-start; } }
 `
 
 module.exports = { CSS }

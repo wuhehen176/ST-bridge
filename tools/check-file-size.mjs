@@ -13,8 +13,8 @@ const HARD_BYTES = 50 * 1024
 // Existing files above HARD_BYTES are allowed at their current size only.
 // Shrinking them is welcome; growing them costs a deliberate baseline bump.
 const BASELINE = new Map([
-  ['test/session-protocol.test.mjs', 93231],
-  ['client.js', 64205],
+  // Generated bundle includes the 0.19.0 tool panel. Source limits stay unchanged.
+  ['client.js', 68353],
 ])
 
 const args = new Set(process.argv.slice(2))
@@ -28,7 +28,7 @@ if (staged && all) {
 function gitFiles() {
   const out = staged
     ? execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR'], { cwd: ROOT, encoding: 'utf8' })
-    : execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
+    : execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' })
   return out.split(/\r?\n/).filter(Boolean)
 }
 

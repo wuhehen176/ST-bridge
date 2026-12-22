@@ -1,3 +1,4 @@
+const { TOOL_POLICIES } = require('./defaults.js')
 const React = require('react')
 const h = React.createElement
 
@@ -46,60 +47,76 @@ function renderEndpoints(c) {
         : workspaceOptions.available === false
           ? `无法读取 DSH 工作区：${workspaceOptions.error || '未知错误'}`
           : '留空使用 DSH 的首个工作区；新会话挂载到所选工作区。'
-      return h('div', { className: 'bbh-card', key: index },
-        h('div', { className: 'bbh-grid2' },
-          h(Field, { label: '显示名称' }, h('input', { className: 'bbh-input', value: entry.label, onChange: e => update({ label: e.target.value }) })),
-          h(Field, { label: '唯一插件 ID', hint: '小写字母、数字、下划线或短横线；修改 ID 会使用新的会话范围，旧历史保留。' }, h('input', { className: 'bbh-input', value: entry.id, onChange: e => update({ id: e.target.value }) })),
-          h(Field, { label: '固定 chat_id（可选）', hint: '留空则使用酒馆当前聊天 ID；填写后该插件始终使用这个 ID，适合论坛等没有聊天上下文的页面。修改会切换到新的会话范围，旧历史保留。' },
-            h('input', { className: 'bbh-input', value: entry.fixedChatId ?? '', onChange: e => update({ fixedChatId: e.target.value }) })),
-          h(Field, { label: '专属 Skill（可选）', hint: 'kebab-case 名称；修改后已有会话需重置才能切换。' },
-            h('input', { className: 'bbh-input', value: entry.skillId ?? '', onChange: e => update({ skillId: e.target.value.trim() }) }))),
-        h('div', { className: 'bbh-grid2' },
-          h(Field, { label: '模型', hint: modelHint },
-            h('select', {
-              className: 'bbh-select',
-              value: modelValue,
-              onChange: e => {
-                if (!e.target.value) return update({ provider: '', model: '' })
-                try {
-                  const selected = JSON.parse(e.target.value)
-                  update({ provider: selected.provider, model: selected.model })
-                } catch {
-                  update({ provider: '', model: '' })
-                }
-              },
-            }, ...modelOptions)),
-          agentPresetField({
-            value: entry.agentPreset ?? '',
-            onChange: agentPreset => update({ agentPreset }),
-          })),
-        h('div', { className: 'bbh-grid2' },
-          h(Field, { label: '工作区 cwd', hint: workspaceHint },
-            h('select', {
-              className: 'bbh-select',
-              value: entry.cwd ?? '',
-              onChange: e => update({ cwd: e.target.value }),
-            },
-            h('option', { value: '' }, '跟随 DSH 默认'),
-            ...(entry.cwd && !knownWorkspace ? [h('option', { key: 'current', value: entry.cwd }, `${entry.cwd}（当前）`)] : []),
-            ...(workspaceOptions?.workspaces ?? []).map(workspace => h('option', { key: workspace.path, value: workspace.path }, workspace.name || workspace.path)))),
-          h(Field, { label: 'max_tokens', hint: '留空使用模型 / DSH 默认；单次请求携带的 max_tokens 优先。' },
-            h('input', { className: 'bbh-input', type: 'number', min: 1, value: entry.maxTokens ?? '', onChange: e => update({ maxTokens: e.target.value }) }))),
-        h('div', { className: 'bbh-check-row' },
-          h(Check, { label: '启用此接入', checked: entry.enabled, onChange: enabled => update({ enabled }) }),
-          h(Check, {
-            label: '持续会话',
-            checked: entry.persistentSession === true,
-            onChange: persistentSession => update({ persistentSession }),
-          })),
-        h('p', { className: 'bbh-note' }, '持续会话让同一插件的聊天共用 DSH 窗口，快照仍按聊天隔离。最近一次同步的固定规则生效。切换会清除旧绑定，保留 DSH 历史。'),
-        h(Field, { label: '插件 API 地址' }, h('input', { className: 'bbh-input', value: address, readOnly: true })),
+      return h('div', { className: 'bbh-box', key: index },
+        h('div', null,
+          h('strong', null, entry.label || entry.id || '新接入'),
+          h('div', { className: 'bbh-item-sub' },
+            [entry.enabled ? '已启用' : '已停用', entry.toolPolicy === 'native' && '仅原生', entry.toolPolicy === 'external' && '仅外部', entry.model || '默认模型', entry.cwd, entry.skillId,
+              entry.persistentSession && '持续会话', entry.fixedChatId && '固定聊天'].filter(Boolean).join(' · '))),
         h('div', { className: 'bbh-actions' },
+          h('input', { className: 'bbh-input', 'aria-label': '插件 API 地址', value: address, readOnly: true }),
           h('button', { type: 'button', className: 'bbh-btn secondary', onClick: async () => {
             try { await navigator.clipboard.writeText(address); setNotice('地址已复制；新增或修改接入后请先保存，再用于插件。') }
             catch { setError('剪贴板不可用，请手动复制上方地址。') }
           } }, '复制 API 地址'),
-          h('button', { type: 'button', className: 'bbh-btn secondary', onClick: () => setField('clientEndpoints', form.clientEndpoints.filter((_, i) => i !== index)) }, '删除接入')),
+        ),
+        h('details', { className: 'bbh-fold', open: index >= (status.service.clientEndpoints?.length ?? 0) || undefined },
+          h('summary', null, '编辑接入'),
+          h(Field, { label: '工具策略', hint: '自动按请求切换。仅原生拒绝客户端工具，仅外部要求客户端提供函数。外部调用按聊天隔离。' },
+            h('select', { className: 'bbh-select', value: entry.toolPolicy ?? 'auto', onChange: e => update({ toolPolicy: e.target.value }) },
+              ...Object.entries(TOOL_POLICIES).map(([value, label]) => h('option', { key: value, value }, label)))),
+          h(Check, { label: '启用此接入', checked: entry.enabled, onChange: enabled => update({ enabled }) }),
+          h('div', { className: 'bbh-grid2' },
+            h(Field, { label: '显示名称' }, h('input', { className: 'bbh-input', value: entry.label, onChange: e => update({ label: e.target.value }) })),
+            h(Field, { label: '唯一插件 ID', hint: '小写字母、数字、下划线或短横线；修改 ID 会使用新的会话范围，旧历史保留。' }, h('input', { className: 'bbh-input', value: entry.id, onChange: e => update({ id: e.target.value }) }))),
+          h('div', { className: 'bbh-grid2' },
+            h(Field, { label: '专属 Skill（可选）', hint: 'kebab-case 名称；修改后已有会话需重置才能切换。' },
+              h('input', { className: 'bbh-input', value: entry.skillId ?? '', onChange: e => update({ skillId: e.target.value.trim() }) })),
+            h(Field, { label: '模型', hint: modelHint },
+              h('select', {
+                className: 'bbh-select',
+                value: modelValue,
+                onChange: e => {
+                  if (!e.target.value) return update({ provider: '', model: '' })
+                  try {
+                    const selected = JSON.parse(e.target.value)
+                    update({ provider: selected.provider, model: selected.model })
+                  } catch {
+                    update({ provider: '', model: '' })
+                  }
+                },
+              }, ...modelOptions)),
+          ),
+          h('div', { className: 'bbh-grid2' },
+            agentPresetField({
+              value: entry.agentPreset ?? '',
+              onChange: agentPreset => update({ agentPreset }),
+            }),
+            h(Field, { label: '工作区 cwd', hint: workspaceHint },
+              h('select', {
+                className: 'bbh-select',
+                value: entry.cwd ?? '',
+                onChange: e => update({ cwd: e.target.value }),
+              },
+              h('option', { value: '' }, '跟随 DSH 默认'),
+              ...(entry.cwd && !knownWorkspace ? [h('option', { key: 'current', value: entry.cwd }, `${entry.cwd}（当前）`)] : []),
+              ...(workspaceOptions?.workspaces ?? []).map(workspace => h('option', { key: workspace.path, value: workspace.path }, workspace.name || workspace.path)))),
+          ),
+          h('details', { className: 'bbh-fold' },
+            h('summary', null, '会话策略与高级设置'),
+            h(Field, { label: '固定 chat_id（可选）', hint: '填写后覆盖请求的聊天 ID。留空沿用请求值，酒馆可补齐缺失值。' },
+              h('input', { className: 'bbh-input', value: entry.fixedChatId ?? '', onChange: e => update({ fixedChatId: e.target.value }) })),
+            h(Field, { label: 'max_tokens', hint: '留空使用模型 / DSH 默认；单次请求携带的 max_tokens 优先。' },
+              h('input', { className: 'bbh-input', type: 'number', min: 1, value: entry.maxTokens ?? '', onChange: e => update({ maxTokens: e.target.value }) })),
+            h(Check, {
+              label: '持续会话',
+              checked: entry.persistentSession === true,
+              onChange: persistentSession => update({ persistentSession }),
+            }),
+            h('p', { className: 'bbh-note' }, '持续会话让同一插件的聊天共用 DSH 窗口，快照仍按聊天隔离。最近一次同步的固定规则生效。切换会清除旧绑定，保留 DSH 历史。'),
+            h('button', { type: 'button', className: 'bbh-btn danger', onClick: () => setField('clientEndpoints', form.clientEndpoints.filter((_, i) => i !== index)) }, '删除接入'),
+          ),
+        ),
       )
     }),
     h('div', { className: 'bbh-actions' },

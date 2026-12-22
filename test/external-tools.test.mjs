@@ -1,3 +1,4 @@
+import { PanelController } from '../lib/panel.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -7,6 +8,7 @@ import { request } from 'node:http'
 import { BridgeEngine } from '../lib/engine.js'
 import { BridgeStore } from '../lib/store.js'
 import { createBridgeServer } from '../lib/server.js'
+import { assertToolPolicy } from '../lib/tool-protocol.js'
 import { externalToolRequest } from '../lib/external-tools.js'
 import { adaptBody } from '../tavern-extension/core.js'
 
@@ -42,13 +44,17 @@ class ToolAgent {
   }
 }
 
-async function start(t, { multi = false, unavailable = false } = {}) {
+async function start(t, { multi = false, unavailable = false, ptc = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-tools-')), sessions = new Map()
   const host = { agents: {
     get: id => sessions.get(id),
     create: async options => {
       const definitions = new Map(), listeners = new Map()
       const ctx = { on: (name, fn) => { listeners.set(name, fn); return () => {} }, tools: unavailable ? {} : {
+        getAll: agent => {
+          assert.equal(agent, sessions.get(options.sessionId))
+          return ptc ? [{ name: 'run_code' }] : [...definitions.values()]
+        },
         restrict: filter => { assert.deepEqual(filter, { allow: [] }); return () => {} },
         guard: fn => { assert.ok(fn({ name: 'shell' })); assert.equal(fn({ name: 'insertRow' }), undefined); return () => {} },
         register: definition => { definitions.set(definition.name, definition); return () => definitions.delete(definition.name) },
@@ -77,6 +83,47 @@ function reply(first, requestBody, id = 'r2', text = '{"inserted":true}') {
   return { ...requestBody, messages: [...requestBody.messages, first.body.choices[0].message, { role: 'tool', tool_call_id: first.body.choices[0].message.tool_calls[0].id, content: text }],
     dsh_session: { ...requestBody.dsh_session, request_id: id, session_id: first.body.dsh_session.session_id } }
 }
+
+function declarations(count) {
+  return Array.from({ length: count }, (_, i) => ({
+    type: 'function', function: { ...tools[0].function, name: i ? 'row_' + i : 'insertRow' },
+  }))
+}
+
+test('128 tools register without truncation and a null tools reply resumes the same turn', async t => {
+  const app = await start(t)
+  const input = { ...initial(), tools: declarations(128) }
+  const first = await app.post(input)
+  assert.equal(first.status, 200)
+  const agent = app.sessions.get(first.body.dsh_session.session_id)
+  assert.equal(agent.definitions.size, 128)
+  assert.ok(agent.definitions.has('row_127'))
+  const final = await app.post({ ...reply(first, input), tools: null })
+  assert.equal(final.status, 200)
+  assert.equal(final.body.choices[0].message.content, 'DATABASE_DONE')
+  assert.equal(agent.definitions.size, 0)
+})
+
+test('invalid tools report the count, JSON type or failing index before creating a session', async t => {
+  const app = await start(t)
+  for (const [value, expected] of [
+    [declarations(129), /129.*128/], [{}, /object/], ['secret', /string/], [false, /boolean/], [1, /number/],
+    [[...tools, ...tools], /tools\[1\].*insertRow/], [[...declarations(127), {}], /tools\[127\]/],
+    [[{ type: 'function', function: { name: ['a'] } }], /function.name/],
+  ]) {
+    const result = await app.post({ ...initial(), tools: value })
+    assert.equal(result.status, 400)
+    assert.equal(result.body.error.code, 'invalid_tools')
+    assert.match(result.body.error.message, expected)
+    assert.doesNotMatch(result.body.error.message, /secret/)
+  }
+  assert.equal(app.sessions.size, 0)
+})
+
+test('null and empty lists preserve ordinary text routing', () => {
+  for (const value of [null, [], undefined]) assert.equal(externalToolRequest({ ...initial(), tools: value }), undefined)
+  assert.equal(externalToolRequest({ ...initial(), tools: declarations(33) }).tools.length, 33)
+})
 
 test('native async tool -> caller executes -> same Agent turn resumes; both HTTP legs are idempotent', async t => {
   const app = await start(t), input = initial()
@@ -192,4 +239,108 @@ test('browser adapter preserves native tool protocol while injecting paired cred
   const adapted = await adaptBody(args)
   assert.deepEqual(adapted.body.tools, tools); assert.deepEqual(adapted.body.messages, body.messages)
   assert.equal(adapted.preview, null); assert.equal(adapted.deviceToken, 'paired')
+})
+
+function panelFor(app) {
+  return new PanelController({ engine: app.engine, store: app.store,
+    config: { ...app.engine.config, stateDir: app.engine.config.cwd }, log() {} })
+}
+
+test('timeout freezes a pending handoff until exact manual reconciliation, without replay', async t => {
+  const app = await start(t)
+  const panel = panelFor(app)
+  app.engine.config.toolWaitTimeoutMs = 250
+  const input = initial()
+  const first = await app.post(input)
+  assert.equal(first.status, 200)
+  const scope = { ...input.dsh_session, session_id: first.body.dsh_session.session_id }
+  const agent = app.sessions.get(scope.session_id)
+  const pending = app.store.listChats()[0].externalToolPending
+  const recovery = { ...scope, action: 'recover_tool', call_id: pending.call.id, created_at: pending.createdAt, confirm: 'RECONCILED' }
+  assert.equal((await panel.call('tool_details', scope)).value.state, 'waiting')
+  await assert.rejects(panel.action(recovery), { code: 'tool_state_changed' })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const details = (await panel.call('tool_details', scope)).value
+  assert.equal(details.state, 'timed_out')
+  assert.equal(details.recoverable, true)
+  assert.doesNotMatch(JSON.stringify(details), /row-value|Insert a test row/)
+  assert.equal((await app.post(reply(first, input))).body.error.code, 'tool_result_timeout')
+  for (const patch of [{ confirm: '' }, { call_id: 'stale' }, { session_id: 'other' }, { created_at: 'stale' }]) {
+    await assert.rejects(panel.action({ ...recovery, ...patch }), { code: 'tool_state_changed' })
+  }
+  await panel.action(recovery)
+  assert.equal((await panel.call('tool_details', scope)).value.state, 'reconciled')
+  assert.equal(app.store.listChats()[0].externalToolPending, null)
+  assert.equal(agent.definitions.size, 0)
+  assert.equal((await app.post(input)).body.error.code, 'tool_reconciled')
+  assert.equal((await app.post(reply(first, input))).body.error.code, 'tool_result_mismatch')
+  assert.equal(agent.prompts.length, 1)
+  await assert.rejects(panel.action(recovery), { code: 'tool_state_changed' })
+})
+
+test('DSH NEXT scoped registry mismatch stops before sending and undoes registrations', async t => {
+  const app = await start(t, { ptc: true })
+  const result = await app.post(initial())
+  assert.equal(result.body.error.code, 'tool_registry_mismatch')
+  const [agent] = app.sessions.values()
+  assert.equal(agent.prompts.length, 0)
+  assert.equal(agent.definitions.size, 0)
+  assert.equal(app.engine.externalTools.live.size, 0)
+})
+
+test('policy conflicts keep the same status and error code across generation paths', () => {
+  for (const mode of ['native', 'external']) {
+    for (const policy of [undefined, 'auto', mode]) assert.doesNotThrow(() => assertToolPolicy(policy, mode))
+    const incompatible = mode === 'native' ? 'external' : 'native'
+    assert.throws(() => assertToolPolicy(incompatible, mode), { status: 409, code: 'tool_policy_conflict' })
+  }
+})
+
+test('tool policies reject incompatible generation but let in-flight results finish', async t => {
+  const app = await start(t)
+  const endpoint = { id: 'shujuku', label: 'db', toolPolicy: 'native' }
+  app.engine.config.clientEndpoints = [endpoint]
+  const input = initial()
+  assert.equal((await app.post(input)).body.error.code, 'tool_policy_conflict')
+  endpoint.toolPolicy = 'external'
+  assert.equal((await app.post({ ...input, tools: [] })).body.error.code, 'tool_policy_conflict')
+  const first = await app.post(input)
+  const panel = panelFor(app)
+  const scope = { ...input.dsh_session, session_id: first.body.dsh_session.session_id }
+  assert.deepEqual((await panel.call('tool_details', scope)).value.names, ['insertRow'])
+  endpoint.toolPolicy = 'native'
+  const answer = await app.post(reply(first, input))
+  assert.equal(answer.status, 200)
+  assert.equal((await panel.call('tool_details', scope)).value.state, 'completed')
+})
+
+test('losing the scoped Agent blocks a late reply even if the waiter still exists', async t => {
+  const app = await start(t)
+  const input = initial(), first = await app.post(input)
+  const chat = app.store.listChats()[0]
+  app.sessions.delete(chat.sessionId)
+  assert.equal(app.engine.externalTools.state(chat), 'interrupted')
+  assert.equal((await app.post(reply(first, input))).body.error.code, 'tool_continuation_unavailable')
+  app.engine.externalTools.cancel(chat.scopeKey)
+})
+
+test('old interrupted handoff is diagnosed from DSH events without disclosing content', async t => {
+  const app = await start(t)
+  const input = initial(), first = await app.post(input)
+  const scope = { ...input.dsh_session, session_id: first.body.dsh_session.session_id }
+  const chat = app.store.listChats()[0]
+  const panel = panelFor(app)
+  app.engine.externalTools.cancel(chat.scopeKey)
+  const agent = app.sessions.get(chat.sessionId)
+  const callId = chat.externalToolPending.call.id
+  assert.equal((await panel.call('tool_details', scope)).value.state, 'interrupted')
+  agent.events.push({ type: 'tool/call', time: 100, data: { name: 'insertRow', callId, arguments: 'private' } },
+    { type: 'tool/result', time: 310, data: { message: { toolCallId: callId, isError: true,
+      content: [{ text: 'External tool result timed out; manual reconciliation required' }] } } })
+  const info = (await panel.call('tool_details', scope)).value
+  assert.equal(info.state, 'timed_out')
+  assert.equal(info.recent[0].ms, 210)
+  assert.equal(info.recent[0].status, 'failed')
+  assert.equal(info.count, 1)
+  assert.doesNotMatch(JSON.stringify(info), /private|manual reconciliation/)
 })
