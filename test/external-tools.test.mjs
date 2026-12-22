@@ -282,6 +282,7 @@ test('DSH NEXT scoped registry mismatch stops before sending and undoes registra
   const app = await start(t, { ptc: true })
   const result = await app.post(initial())
   assert.equal(result.body.error.code, 'tool_registry_mismatch')
+  assert.match(result.body.error.message, /缺少 insertRow.*run_code.*PTC/)
   const [agent] = app.sessions.values()
   assert.equal(agent.prompts.length, 0)
   assert.equal(agent.definitions.size, 0)

@@ -1,4 +1,4 @@
-# 外部工具接入（桥接 0.20.0／酒馆扩展 0.4.4 起）
+# 外部工具接入（桥接 0.20.1／酒馆扩展 0.4.4 起）
 
 数据库把 OpenAI function tools 的定义发给桥接；桥接在当前真实 DSH Agent
 作用域注册这些工具。DSH 原生工具执行器等待客户端结果，客户端回填后，原来的
@@ -36,8 +36,13 @@ Agent 回合继续。桥接不执行数据库操作，也不从最终正文猜�
 「会话管理 → 工具详情」按需读取当前 Agent 的工具清单和最近 20 次调用。
 面板显示名称、状态和耗时，不返回参数和结果正文。未取得实时清单时，历史调用仅供参考。
 PTC 预设可能只列出 `run_code`，内部函数由 DSH 管理。
-支持按 Agent 枚举工具的宿主会在外部请求发出前校验清单。缺少声明函数或出现额外工具时，
-桥接撤销注册并返回 `409 tool_registry_mismatch`。请检查插件绑定的预设和工作区。
+外部请求开始时，桥接屏蔽继承工具，在当前 Agent 注册客户端函数。若仍有额外工具，
+桥接在支持隔离的 DSH NEXT 宿主上临时过滤清单和按名查询，并复核执行入口。
+只有客户端声明的函数可以执行。结束或失败后撤销临时注册与过滤，其他会话不受影响。
+
+遇到 `409 tool_registry_mismatch` 时，先看提示中的工具数量和名称（每类最多列出 6 个）。
+缺少函数时核对预设和工作区，同名冲突时更名或更换预设。如果仅有 PTC 入口或无法确认隔离，
+请为该插件选择独立的原生工具预设并新建会话。桥接不会自动切换预设或放开额外工具。
 
 ## 数据库设置
 
@@ -127,6 +132,10 @@ assistant message，再追加：
 ```powershell
 node tools/probe-native-tools.mjs 'C:\Users\你的用户名\AppData\Local\Programs\DSH Desktop\resources\app\node_modules\@deepseek-ai'
 ```
+
+DSH NEXT 可传入从对应版本 app.asar 解包的 node_modules/@deepseek-ai 目录，
+保留同级依赖。探测脚本使用真实 ToolRuntime、ToolStep、SystemPrompt 和临时 Agent 作用域，
+检查 128 个函数、额外工具隔离、异步回填、冲突回滚、运行中清单变化及 PTC 拒绝。
 
 部署前确认所有生成和待回填工具已结束：
 
