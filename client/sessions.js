@@ -1,6 +1,5 @@
 const React = require('react')
 const h = React.createElement
-const { shortSession } = require('./helpers.js')
 const { ToolDetails, stateLabels } = require('./tools.js')
 const PAGE_SIZE = 20
 
@@ -15,7 +14,7 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
     if (pendingOnly && !['timed_out', 'interrupted', 'waiting', 'received'].includes(chat.tool_state)) return false
     if (plugin && plugin !== chat.client_id) return false
     if (!needle) return true
-    return [chat.client_label, chat.client_id, chat.chat_id, chat.task_id, chat.title, chat.session_id]
+    return [chat.client_label, chat.client_id, chat.chat_id, chat.task_id, chat.title, chat.session_id, chat.model, chat.agent_preset, chat.cwd]
       .some(value => String(value ?? '').toLowerCase().includes(needle))
   })
   filtered.sort((a, b) => Number(!!b.changes?.length) - Number(!!a.changes?.length))
@@ -46,13 +45,11 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
           filtered.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE).map(chat => h('div', { key: `${chat.client_id}\u0000${chat.chat_id}\u0000${chat.task_id}`, className: 'bbh-item' },
             h('div', { className: 'bbh-item-main' },
               h('div', { className: 'bbh-item-title' }, chat.title || '未命名聊天'),
-              h('div', { className: 'bbh-item-sub' }, `${chat.client_label} · ${chat.chat_id}${chat.task_id !== 'default' ? ` · ${chat.task_id}` : ''}`),
-              h('div', { className: 'bbh-item-meta' },
-                [chat.session_id ? shortSession(chat.session_id) : '未绑定', chat.task_id === 'shared' ? '共享会话' : '', chat.has_snapshot ? '有快照' : '', stateLabels[chat.tool_state], chat.fixed_rule_types.length ? `规则 ${chat.fixed_rule_types.join('、')}` : '', chat.updated_at ? new Date(chat.updated_at).toLocaleString() : ''].filter(Boolean).join(' · ')),
-              chat.session_id && h('div', { className: 'bbh-item-sub' },
-                [chat.model, chat.agent_preset, chat.cwd].filter(Boolean).join(' · ')),
+              h('div', { className: 'bbh-item-sub' },
+                [chat.client_label, chat.model, chat.agent_preset === 'ptc' ? 'PTC' : chat.agent_preset, !chat.session_id && '未绑定',
+                  chat.task_id === 'shared' && '共享会话', stateLabels[chat.tool_state]].filter(Boolean).join(' · ')),
               !!chat.changes?.length && h('div', { className: 'bbh-error' },
-                '绑定与新配置不同：', chat.changes.join('，'), ' ',
+                '新配置：', chat.changes.join('，'), ' ',
                 h('button', { className: 'bbh-btn secondary', disabled: busy || dirty,
                   onClick: () => {
                     const impact = chat.task_id === 'shared' ? '该插件的所有共享聊天' : chat.chat_id
@@ -60,25 +57,32 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
                       void action('reset_binding', { client_id: chat.client_id, chat_id: chat.chat_id, task_id: chat.task_id, session_id: chat.session_id, rebuild: true })
                     }
                   },
-                }, '重建绑定')),
+                }, '应用新配置')),
               chat.session_id && h(ToolDetails, { key: chat.session_id, chat, rpc, busy, action, dirty }),
-            ),
-            h('details', { className: 'bbh-fold' },
-              h('summary', null, '操作'),
-              h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void viewRules(chat) }, '查看规则'),
-              h('button', {
-                type: 'button',
-                className: 'bbh-btn secondary',
-                disabled: busy,
-                onClick: () => {
-                  const shared = chat.task_id === 'shared' || String(chat.chat_id).startsWith('shared:')
-                  const message = shared
-                    ? `该插件跨聊天共享会话。重置会清除 ${chat.client_label} 的共享窗口，影响该插件所有聊天；DSH 历史会保留。继续？`
-                    : `重置 ${chat.client_label} / ${chat.chat_id} 的桥接绑定？DSH 历史会保留。`
-                  if (!window.confirm(message)) return
-                  void action('reset_binding', { client_id: chat.client_id, chat_id: chat.chat_id, task_id: chat.task_id, session_id: chat.session_id })
-                },
-              }, '重置绑定'),
+              h('details', { className: 'bbh-fold' },
+                h('summary', null, '更多操作'),
+                h('div', { className: 'bbh-item-meta' },
+                  ...['聊天 ID · ' + chat.chat_id, chat.session_id && '会话 ID · ' + chat.session_id,
+                    chat.task_id && '任务 · ' + chat.task_id, chat.cwd && '工作区 · ' + chat.cwd,
+                    chat.updated_at && '更新于 ' + new Date(chat.updated_at).toLocaleString(),
+                    chat.has_snapshot && '有快照', chat.fixed_rule_types.length && '固定规则 · ' + chat.fixed_rule_types.join('、')]
+                    .filter(Boolean).map(text => h('div', { key: text }, text))),
+                h('div', { className: 'bbh-actions' },
+                  h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void viewRules(chat) }, '查看固定规则'),
+                  h('button', {
+                    type: 'button',
+                    className: 'bbh-btn secondary',
+                    disabled: busy,
+                    onClick: () => {
+                      const shared = chat.task_id === 'shared' || String(chat.chat_id).startsWith('shared:')
+                      const message = shared
+                        ? `该插件跨聊天共享会话。解除 ${chat.client_label} 的共享绑定将影响所有聊天，DSH 历史保留。继续？`
+                        : `解除 ${chat.client_label} / ${chat.chat_id} 的桥接绑定？DSH 历史会保留。`
+                      if (!window.confirm(message)) return
+                      void action('reset_binding', { client_id: chat.client_id, chat_id: chat.chat_id, task_id: chat.task_id, session_id: chat.session_id })
+                    },
+                  }, '解除会话绑定')),
+              ),
             ),
           )),
         ),

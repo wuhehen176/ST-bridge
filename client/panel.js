@@ -22,10 +22,26 @@ function Panel(props) {
   const [status, setStatus] = React.useState(null)
   const [form, setForm] = React.useState(formFrom(null))
   const [sessionPlugin, setSessionPlugin] = React.useState('')
-  const [tab, setTab] = React.useState('general')
+  const [tab, selectTab] = React.useState('general')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
-  const [notice, setNotice] = React.useState('')
+  const [notice, showNotice] = React.useState(null)
+  const page = React.useRef(0)
+  const revision = page.current
+  const setTab = next => {
+    if (next === tab) return
+    page.current++
+    showNotice(null)
+    selectTab(next)
+  }
+  const setNotice = (text, pinned = false) => {
+    if (revision === page.current) showNotice(text ? { text, pinned } : null)
+  }
+  React.useEffect(() => {
+    if (!notice || notice.pinned) return
+    const timer = setTimeout(() => showNotice(null), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const [rules, setRules] = React.useState(null)
   const rulesRef = React.useRef(null)
   const [dangerText, setDangerText] = React.useState('')
@@ -133,7 +149,7 @@ function Panel(props) {
     setNotice('')
     try {
       const message = await operation()
-      setNotice(message ?? '')
+      if (typeof message === 'string' && message) setNotice(message)
       await load(!saved && dirty)
       return true
     } catch (err) {
@@ -211,7 +227,8 @@ function Panel(props) {
     if (affected.length) {
       setSessionPlugin(edited.length === 1 ? edited[0].id : '')
       setTab('clients')
-      return `设置已保存。${affected.length} 个绑定沿用旧配置。可保留，或在下方重建指定绑定。`
+      showNotice({ text: `已保存。${affected.length} 个会话沿用旧配置，按需选择「应用新配置」。` })
+      return ''
     }
     return needsRestart(result.status) ? '' : '设置已保存。'
   }, true)
@@ -266,9 +283,9 @@ function Panel(props) {
   const enableMobile = () => run('启用局域网访问', async () => {
     const value = await callAction('enable_mobile_access')
     const urls = (value.urls || []).join('  ')
-    return value.token
-      ? `已开启并重启。地址：${urls}；令牌：${value.token}（只显示一次，请立即保存）`
-      : `已开启并重启。地址：${urls}；沿用现有令牌。`
+    setNotice(value.token
+      ? `地址：${urls}\n令牌：${value.token}（离开此页后隐藏，请立即保存）`
+      : `已开启并重启。地址：${urls}，沿用现有令牌。`, true)
   })
 
   const disableMobile = () => run('关闭局域网访问', async () => {
@@ -278,7 +295,7 @@ function Panel(props) {
 
   const rotateAuthToken = () => run('生成桥接令牌', async () => {
     const value = await callAction('rotate_auth_token')
-    return `新令牌：${value.token}（只显示一次，请复制到客户端）`
+    setNotice(`新令牌：${value.token}（离开此页后隐藏，请立即保存）`, true)
   })
 
   const startPairing = () => run('生成配对码', async () => {
@@ -304,7 +321,7 @@ function Panel(props) {
   const showLogPath = async () => {
     try {
       const value = await callAction('open_log')
-      setNotice(`日志路径：${value.path}`)
+      setNotice(`日志路径：${value.path}`, true)
       setError('')
     } catch (err) {
       setError(`读取日志路径失败：${errorText(err)}`)
@@ -346,14 +363,14 @@ function Panel(props) {
         h('input', { className: 'bbh-input', value, onChange: e => onChange(e.target.value) }))
     }
     const hint = value === ''
-      ? '工具跟随所选预设，执行权限由 DSH 策略决定。'
+      ? ''
       : selected?.broken
         ? `当前预设不可用：${selected.broken}`
         : selected?.description || (info === null
             ? '正在读取可用预设…'
             : rows.length === 0
               ? '宿主没有返回可用预设。'
-              : '工具跟随所选预设，执行权限由 DSH 策略决定。')
+              : '')
     const options = [h('option', { key: 'empty', value: '' }, '跟随 DSH 默认')]
     if (value && !selected) {
       options.push(h('option', { key: 'current', value }, `${value}（当前）`))
@@ -395,7 +412,7 @@ function Panel(props) {
           h('strong', null, status.running ? '运行中' : '未运行'),
           h('span', { className: 'bbh-status-meta' }, status.active ? `${status.active.host}:${status.active.port}` : '未监听'),
           h('span', { className: 'bbh-status-meta' }, `v${status.version}`),
-          h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void load(dirty) }, dirty ? '刷新状态（保留修改）' : '刷新'),
+          h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void load(dirty) }, '刷新'),
         ),
 
     h('nav', { className: 'bbh-tabs', role: 'tablist' },
@@ -412,8 +429,9 @@ function Panel(props) {
       }, label)),
     ),
 
-    error ? h('p', { className: 'bbh-error' }, error) : null,
-    notice ? h('p', { className: 'bbh-notice' }, notice) : null,
+    error ? h('div', { className: 'bbh-actions bbh-error', role: 'alert' }, error,
+      h('button', { type: 'button', className: 'bbh-btn secondary', onClick: () => setError('') }, '关闭提示')) : null,
+    notice ? h('p', { className: 'bbh-notice', role: 'status' }, notice.text) : null,
 
     dirty || restartPending ? h('div', { className: 'bbh-savebar' },
       h('span', { className: 'bbh-savebar-state' }, dirty
@@ -608,7 +626,7 @@ function Panel(props) {
           h('div', { className: 'bbh-actions' },
             h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void showLogPath() }, '显示日志路径'),
           ),
-          h('details', { className: 'bbh-fold', open: true },
+          h('details', { className: 'bbh-fold' },
             h('summary', null, '能力'),
             h('pre', { className: 'bbh-pre' }, JSON.stringify(status.capabilities, null, 2)),
           ),

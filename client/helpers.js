@@ -8,12 +8,6 @@ function failureText(result) {
   return String(result)
 }
 
-function shortSession(value) {
-  if (!value) return '—'
-  const text = String(value)
-  return text.length > 22 ? `${text.slice(0, 12)}…${text.slice(-6)}` : text
-}
-
 function Field(props) {
   return h('label', { className: 'bbh-field' },
     h('span', null, props.label),
@@ -71,4 +65,4 @@ function formFrom(status) {
   }
 }
 
-module.exports = { failureText, shortSession, Field, Check, formFrom }
+module.exports = { failureText, Field, Check, formFrom }

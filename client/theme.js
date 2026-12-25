@@ -11,6 +11,9 @@ const CSS = `
 .bbh-tab.is-on { background:var(--bbh-accent-soft); color:var(--bbh-accent); opacity:1; font-weight:600; }
 .bbh-card { display:grid; gap:12px; padding:14px; border:1px solid var(--bbh-line); border-radius:12px; min-width:0; }
 .bbh-card-title { margin:0; font-size:14px; font-weight:600; }
+.bbh-endpoint { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.bbh-endpoint > :first-child { flex:1 1 260px; min-width:0; }
+.bbh-endpoint .bbh-error { margin-top:6px; }
 .bbh-box { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
 .bbh-box + .bbh-box { border-top:1px solid var(--bbh-line); padding-top:14px; }
 .bbh-actions > input[readonly] { flex:1 1 240px; min-width:0; }

@@ -50,6 +50,8 @@ test('Tavern settings can save global exclusions before any scope exists, with i
   assert.equal(field('material-enabled').disabled, true)
   assert.equal(field('global-edit-excluded').disabled, false)
   assert.equal(field('edit-green'), null)
+  assert.equal(field('scope-fields').hidden, true)
+  assert.equal(field('scope-help').hidden, false)
   field('global-edit-excluded').onclick()
   const row = field('book-list').children.find(item => item.children[1].textContent === '全局排除书')
   row.children[0].checked = true
@@ -63,6 +65,8 @@ test('Tavern settings can save global exclusions before any scope exists, with i
   field('global-material-enabled').onchange({ target: { checked: true } })
   assert.deepEqual((await adapter.materials(phone)).globalPolicy.excluded, ['全局排除书'])
   adapter.onPreview({ ...db, scope: core.scopeKey(db), trace_id: 'test', sent_at: new Date().toISOString(), sources: [] }, {}, '')
+  assert.equal(field('scope-fields').hidden, false)
+  assert.equal(field('scope-help').hidden, true)
   field('pattern-draft').value = '范围规则'
   field('add-pattern').onclick()
   field('material-enabled').onchange({ target: { checked: true } })

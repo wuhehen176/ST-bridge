@@ -1,5 +1,5 @@
 import { yaml } from '/lib.js'
-import { installAdapter, localBase, PreviewCopies, scopeKey, validateMaterialsPolicy, mergeMaterialsPolicies } from './core.js?v=0.4.8'
+import { installAdapter, localBase, PreviewCopies, scopeKey, validateMaterialsPolicy, mergeMaterialsPolicies } from './core.js?v=0.4.9'
 
 const KEY = 'st_bridge_context_v1'
 const ctx = () => window.SillyTavern.getContext()
@@ -174,21 +174,23 @@ function mount() {
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content"><div class="stbc-body">
-    <label class="stbc-check"><input type="checkbox" data-id="enabled"><span>仅适配此桥接地址</span></label>
+    <label class="stbc-check"><input type="checkbox" data-id="enabled"><span>启用此地址的桥接适配</span></label>
     <label class="stbc-field">桥接地址<input class="text_pole" data-id="base" placeholder="http://127.0.0.1:43121/v1" aria-describedby="stbc-address-error"></label>
     <p class="stbc-feedback" id="stbc-address-error" data-id="address-error" role="alert"></p>
-    <button type="button" class="menu_button" data-id="load-endpoints">读取插件 API 地址</button>
+    <button type="button" class="menu_button" data-id="load-endpoints">读取插件地址</button>
     <pre data-id="endpoint-list" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-    <button type="button" class="menu_button" data-id="selftest">检查桥接连接</button>
+    <button type="button" class="menu_button" data-id="selftest">检查连接</button>
     <pre data-id="selftest-status" style="white-space:pre-wrap;max-height:200px;overflow:auto"></pre>
-    <details class="stbc-box"><summary>输入配对码</summary>
+    <details class="stbc-box"><summary>设备配对与令牌</summary>
     <label class="stbc-field">设备名<input class="text_pole" data-id="pair-device" placeholder="TauriTavern / iPhone"></label>
     <label class="stbc-field">配对码<input class="text_pole" data-id="pair-code" placeholder="A7K9-2M4Q7X"></label>
     <button type="button" class="menu_button" data-id="pair-submit">提交配对</button>
     <button type="button" class="menu_button" data-id="pair-cancel">取消等待</button>
     <pre data-id="pair-status" style="white-space:pre-wrap;max-height:160px;overflow:auto"></pre>
-    <small>在电脑的 ST-bridge 面板生成配对码。提交后回到电脑批准，设备令牌会自动保存。</small></details>
-    <details class="stbc-box"><summary>会话与手动令牌</summary>
+    <small>在电脑的 ST-bridge 面板生成配对码。提交后回到电脑批准，设备令牌会自动保存。</small>
+    <label class="stbc-field">桥接令牌<input class="text_pole" type="password" autocomplete="off" data-id="token" aria-describedby="stbc-token-help"></label>
+    <small class="stbc-hint" id="stbc-token-help">配对后自动使用设备令牌。手动填写仅在当前页面有效。</small></details>
+    <details class="stbc-box"><summary>会话识别</summary>
     <label class="stbc-check"><input type="checkbox" data-id="auto-enabled"><span>自动补齐会话信息</span></label>
     <small>插件专属地址自带插件身份。下方的默认 client_id 用于未提供 dsh_session 的通用 /v1 请求。</small>
     <label class="stbc-field">通用地址的默认 client_id<input class="text_pole" data-id="auto-client" placeholder="yuzi-phone"></label>
@@ -201,13 +203,15 @@ function mount() {
       <label class="stbc-field" style="flex:1;min-width:120px">固定规则类型<input class="text_pole" data-id="auto-fixed-types" placeholder="prefix"></label>
     </div>
     <small>普通生成缺少 ID 时使用前缀和当前聊天 ID。仅覆盖名单中的插件会改写已有 ID，专属会话沿用插件提供的 ID。</small>
-    <label class="stbc-field">桥接令牌<input class="text_pole" type="password" autocomplete="off" data-id="token" aria-describedby="stbc-token-help"></label>
-    <small class="stbc-hint" id="stbc-token-help">配对后自动使用设备令牌。手动填写仅在当前页面有效。</small></details>
+</details>
+    <small class="stbc-hint" data-id="scope-help">发送一次桥接请求后，可为该范围选择规则档位。</small>
+    <div class="stbc-body" data-id="scope-fields" hidden>
     <label class="stbc-field">请求范围<select class="text_pole" data-id="scope"></select></label>
     <small class="stbc-hint" data-id="chat-origin"></small>
     <label class="stbc-field">规则档位<select class="text_pole" data-id="profile"></select></label>
     <button type="button" class="menu_button" data-id="load">读取规则档位</button>
     <button type="button" class="menu_button" data-id="confirm-profile" hidden>更新所选档位</button>
+    </div>
     <p class="stbc-feedback" data-id="profile-status" role="status"></p>
     <details class="stbc-box"><summary>世界书与内容筛选</summary>
     <details><summary>全局世界书排除</summary>
@@ -523,6 +527,8 @@ function mount() {
     }
     if (!lastScope && scopes.size) lastScope = scopes.keys().next().value
     choices(field('scope'), scopes.size ? [...scopes] : [['', '发送请求后可选']], lastScope)
+    field('scope-help').hidden = scopes.size > 0
+    field('scope-fields').hidden = scopes.size === 0
     field('scope').disabled = scopes.size === 0
     const policy = policyNow(), globalPolicy = policyNow('global')
     field('global-material-enabled').checked = settings.globalMaterials.enabled === true

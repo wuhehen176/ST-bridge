@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: 'ST-bridge',
   factory(require) {
     const __modules = {}
-    const __cache = { './defaults.js': { exports: {"MIN_TIMEOUT_MS":5000,"MAX_TIMEOUT_MS":86400000,"DEFAULT_REQUEST_TIMEOUT_MS":1800000,"TOOL_POLICIES":{"auto":"自动识别","native":"仅使用 DSH 工具","external":"仅使用插件提供的工具"}} } }
+    const __cache = { './defaults.js': { exports: {"MIN_TIMEOUT_MS":5000,"MAX_TIMEOUT_MS":86400000,"DEFAULT_REQUEST_TIMEOUT_MS":1800000,"TOOL_POLICIES":{"auto":"自动识别","native":"仅 DSH 工具","external":"仅插件工具"}} } }
     __modules["./theme.js"] = function (module, exports, require) {
 const CSS = `
 .bbh { display:grid; gap:16px; width:100%; max-width:860px; min-width:0; font-size:13px; line-height:1.55; color:inherit;
@@ -17,6 +17,9 @@ const CSS = `
 .bbh-tab.is-on { background:var(--bbh-accent-soft); color:var(--bbh-accent); opacity:1; font-weight:600; }
 .bbh-card { display:grid; gap:12px; padding:14px; border:1px solid var(--bbh-line); border-radius:12px; min-width:0; }
 .bbh-card-title { margin:0; font-size:14px; font-weight:600; }
+.bbh-endpoint { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.bbh-endpoint > :first-child { flex:1 1 260px; min-width:0; }
+.bbh-endpoint .bbh-error { margin-top:6px; }
 .bbh-box { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
 .bbh-box + .bbh-box { border-top:1px solid var(--bbh-line); padding-top:14px; }
 .bbh-actions > input[readonly] { flex:1 1 240px; min-width:0; }
@@ -81,12 +84,6 @@ function failureText(result) {
  return String(result)
 }
 
-function shortSession(value) {
- if (!value) return '—'
- const text = String(value)
- return text.length > 22 ? `${text.slice(0, 12)}…${text.slice(-6)}` : text
-}
-
 function Field(props) {
  return h('label', { className: 'bbh-field' },
  h('span', null, props.label),
@@ -144,7 +141,7 @@ function formFrom(status) {
  }
 }
 
-module.exports = { failureText, shortSession, Field, Check, formFrom }
+module.exports = { failureText, Field, Check, formFrom }
 
     }
     __modules["./endpoints.js"] = function (module, exports, require) {
@@ -152,15 +149,23 @@ const { TOOL_POLICIES } = require('./defaults.js')
 const React = require('react')
 const h = React.createElement
 
+function EndpointRow({ header, actions, added, children }) {
+ const [open, toggle] = React.useState(added)
+ return h('div', { className: 'bbh-box' },
+ h('div', { className: 'bbh-endpoint' }, header,
+ h('div', { className: 'bbh-actions' }, actions,
+ h('button', { type: 'button', className: 'bbh-btn secondary', 'aria-expanded': open,
+ onClick: () => toggle(!open) }, open ? '收起' : '编辑'))),
+ open && h('div', { className: 'bbh-box' }, children))
+}
+
 function renderEndpoints(c) {
  const {
  Field, Check, status, form, endpointBase, setEndpointBase, setField,
  modelCatalog, workspaceOptions, agentPresetField, setNotice, setError,
  } = c
  return h('div', { className: 'bbh' },
- h('h3', { className: 'bbh-card-title' }, '插件专属接入地址'),
- h('p', { className: 'bbh-note' }, '每个插件使用独立的 API 地址。模型、预设和工作区的变更在新会话中生效。'),
- h(Field, { label: 'API 地址使用的主机', hint: '手机连接请选择局域网地址。127.0.0.1 仅供本机使用。' },
+ h(Field, { label: '地址类型', hint: '手机请选局域网地址，127.0.0.1 仅供本机使用。' },
  h('select', { className: 'bbh-select', value: endpointBase || status.network?.urls?.[0] || `http://127.0.0.1:${status.service.port}/v1`, onChange: e => setEndpointBase(e.target.value) },
  [...new Set([...(status.network?.urls ?? []), `http://127.0.0.1:${status.service.port}/v1`])].map(value => h('option', { key: value, value }, value)))),
  ...form.clientEndpoints.map((entry, index) => {
@@ -196,27 +201,29 @@ function renderEndpoints(c) {
  ? '正在读取 DSH 工作区…'
  : workspaceOptions.available === false
  ? `无法读取 DSH 工作区：${workspaceOptions.error || '未知错误'}`
- : '留空使用 DSH 的首个工作区；新会话挂载到所选工作区。'
- return h('div', { className: 'bbh-box', key: index },
- h('div', null,
+ : ''
+ const original = status.service.clientEndpoints?.[index]
+ const failure = status.failures?.[entry.id]
+ const header = h('div', null,
  h('strong', null, entry.label || entry.id || '新接入'),
  h('div', { className: 'bbh-item-sub' },
- [entry.enabled ? '已启用' : '已停用', entry.toolPolicy && entry.toolPolicy !== 'auto' && TOOL_POLICIES[entry.toolPolicy], entry.model || '默认模型', entry.cwd, entry.skillId,
- entry.persistentSession && '共享会话', entry.fixedChatId && '固定聊天'].filter(Boolean).join(' · '))),
- status.failures?.[entry.id] && h('div', { className: 'bbh-error' },
- new Date(status.failures[entry.id].at).toLocaleString(), ' · ', status.failures[entry.id].status, ' ', status.failures[entry.id].hint),
+ [!entry.enabled && '已停用', entry.model || '默认模型', entry.agentPreset === 'ptc' ? 'PTC' : entry.agentPreset || '默认预设',
+ entry.toolPolicy && entry.toolPolicy !== 'auto' && TOOL_POLICIES[entry.toolPolicy],
+ entry.persistentSession && '共享会话', entry.fixedChatId && '固定聊天'].filter(Boolean).join(' · ')),
+ failure && h('div', { className: 'bbh-error' },
+ new Date(failure.at).toLocaleString(), ' · ', failure.status, ' ', failure.hint))
+ const actions = h(React.Fragment, null,
+ h('button', { type: 'button', className: 'bbh-btn secondary', disabled: !entry.id, onClick: async () => {
+ try {
+ await navigator.clipboard.writeText(address)
+ setNotice(original?.id === entry.id ? '地址已复制' : '地址已复制，请先保存接入。')
+ } catch { setError('请展开「编辑」手动复制地址。') }
+ } }, '复制地址'),
  status.chats?.some(chat => chat.client_id === entry.id) &&
- h('button', { type: 'button', className: 'bbh-btn secondary', onClick: () => c.showSessions(entry.id) }, '管理会话'),
- h('div', { className: 'bbh-actions' },
- h('input', { className: 'bbh-input', 'aria-label': '插件 API 地址', value: address, readOnly: true }),
- h('button', { type: 'button', className: 'bbh-btn secondary', onClick: async () => {
- try { await navigator.clipboard.writeText(address); setNotice('地址已复制；新增或修改接入后请先保存，再用于插件。') }
- catch { setError('剪贴板不可用，请手动复制上方地址。') }
- } }, '复制 API 地址'),
- ),
- h('details', { className: 'bbh-fold', open: index >= (status.service.clientEndpoints?.length ?? 0) || undefined },
- h('summary', null, '编辑接入'),
- h(Field, { label: '工具策略', hint: '自动按请求切换。选择 DSH 将拒绝插件工具，选择插件则必须提供函数。外部调用按聊天隔离。' },
+ h('button', { type: 'button', className: 'bbh-btn secondary', onClick: () => c.showSessions(entry.id) }, '会话'))
+ return h(EndpointRow, { key: index, added: !original, header, actions },
+ h(Field, { label: '插件 API 地址' }, h('input', { className: 'bbh-input', value: address, readOnly: true, onFocus: e => e.target.select() })),
+ h(Field, { label: '工具策略', hint: entry.toolPolicy === 'native' ? '拒绝包含插件工具的请求。' : entry.toolPolicy === 'external' ? '请求必须声明插件工具。' : '' },
  h('select', { className: 'bbh-select', value: entry.toolPolicy ?? 'auto', onChange: e => update({ toolPolicy: e.target.value }) },
  ...Object.entries(TOOL_POLICIES).map(([value, label]) => h('option', { key: value, value }, label)))),
  entry.agentPreset === 'ptc' && entry.toolPolicy !== 'native' &&
@@ -224,9 +231,9 @@ function renderEndpoints(c) {
  h(Check, { label: '启用此接入', checked: entry.enabled, onChange: enabled => update({ enabled }) }),
  h('div', { className: 'bbh-grid2' },
  h(Field, { label: '显示名称' }, h('input', { className: 'bbh-input', value: entry.label, onChange: e => update({ label: e.target.value }) })),
- h(Field, { label: '唯一插件 ID', hint: '小写字母、数字、下划线或短横线；修改 ID 会使用新的会话范围，旧历史保留。' }, h('input', { className: 'bbh-input', value: entry.id, onChange: e => update({ id: e.target.value }) }))),
+ h(Field, { label: '插件 ID', hint: original && original.id !== entry.id ? '修改 ID 将使用新会话，旧历史保留。' : '小写字母、数字、下划线或短横线。' }, h('input', { className: 'bbh-input', value: entry.id, onChange: e => update({ id: e.target.value }) }))),
  h('div', { className: 'bbh-grid2' },
- h(Field, { label: '专属 Skill（可选）', hint: 'kebab-case 名称；修改后已有会话需重置才能切换。' },
+ h(Field, { label: 'Skill', hint: original && (original.skillId || '') !== (entry.skillId || '') ? '已有会话需重建绑定才能切换。' : '' },
  h('input', { className: 'bbh-input', value: entry.skillId ?? '', onChange: e => update({ skillId: e.target.value.trim() }) })),
  h(Field, { label: '模型', hint: modelHint },
  h('select', {
@@ -248,7 +255,7 @@ function renderEndpoints(c) {
  value: entry.agentPreset ?? '',
  onChange: agentPreset => update({ agentPreset }),
  }),
- h(Field, { label: '工作区 cwd', hint: workspaceHint },
+ h(Field, { label: '工作区', hint: workspaceHint },
  h('select', {
  className: 'bbh-select',
  value: entry.cwd ?? '',
@@ -259,10 +266,10 @@ function renderEndpoints(c) {
  ...(workspaceOptions?.workspaces ?? []).map(workspace => h('option', { key: workspace.path, value: workspace.path }, workspace.name || workspace.path)))),
  ),
  h('details', { className: 'bbh-fold' },
- h('summary', null, '会话策略与高级设置'),
- h(Field, { label: '固定 chat_id（可选）', hint: '填写后覆盖请求的聊天 ID。留空沿用请求值，酒馆可补齐缺失值。' },
+ h('summary', null, '高级设置'),
+ h(Field, { label: '固定 chat_id（可选）', hint: '填写后覆盖请求中的聊天 ID。' },
  h('input', { className: 'bbh-input', value: entry.fixedChatId ?? '', onChange: e => update({ fixedChatId: e.target.value }) })),
- h(Field, { label: 'max_tokens', hint: '留空使用模型 / DSH 默认；单次请求携带的 max_tokens 优先。' },
+ h(Field, { label: 'max_tokens', hint: '单次请求的参数优先。' },
  h('input', { className: 'bbh-input', type: 'number', min: 1, value: entry.maxTokens ?? '', onChange: e => update({ maxTokens: e.target.value }) })),
  h(Check, {
  label: '跨聊天共享会话',
@@ -272,12 +279,11 @@ function renderEndpoints(c) {
  h('p', { className: 'bbh-note' }, '默认按聊天续用。开启后共用窗口，快照分开，规则以最近同步为准。切换清除绑定，保留历史。'),
  h('button', { type: 'button', className: 'bbh-btn danger', onClick: () => setField('clientEndpoints', form.clientEndpoints.filter((_, i) => i !== index)) }, '删除接入'),
  ),
- ),
  )
  }),
  h('div', { className: 'bbh-actions' },
  h('button', { type: 'button', className: 'bbh-btn secondary', onClick: () => setField('clientEndpoints', [...form.clientEndpoints, { id: '', label: '', taskId: 'default', fixedChatId: '', skillId: '', enabled: true, persistentSession: false }]) }, '新增插件接入')),
- h('p', { className: 'bbh-note' }, '停用或删除只影响该地址的新请求，不删除 Agent 历史、不取消正在执行的任务。若设置了允许 client_id 列表，还需允许相应插件 ID。'),
+ h('p', { className: 'bbh-note' }, '停用或删除仅影响新请求，保留历史和运行中的任务。'),
  )
 }
 
@@ -285,6 +291,7 @@ module.exports = { renderEndpoints }
 
     }
     __modules["./tools.js"] = function (module, exports, require) {
+const { TOOL_POLICIES } = require('./defaults.js')
 const React = require('react')
 const h = React.createElement
 const stateLabels = {
@@ -310,24 +317,23 @@ function ToolDetails({ chat, rpc, busy, action, dirty }) {
  if (!window.confirm(`已核对 ${info.name} 的实际执行结果？这会终止该次等待，旧请求不能重放。不会撤销外部操作。`)) return
  if (await action('recover_tool', { ...scope, confirm: 'RECONCILED', call_id: info.callId, created_at: info.since })) await refresh()
  }
- const policy = { auto: '自动', native: '仅原生', external: '仅外部' }
  const hint = info?.names?.includes('run_code') ? 'PTC 入口可见，内部函数按 DSH 权限分派。' : ''
  return h('details', { className: 'bbh-fold', onToggle: e => { if (e.currentTarget.open) void refresh() } },
  h('summary', null, '工具详情'),
  error && h('p', { className: 'bbh-error' }, error),
  h('button', { type: 'button', className: 'bbh-btn secondary', disabled: loading, onClick: refresh }, loading ? '读取中…' : '刷新工具'),
  info && h('div', { className: 'bbh-box' },
- h('div', null, '策略 · ', policy[info.policy], info.external ? ' · 外部工具已注册' : ''),
- h('div', null, '当前 Agent · ', info.names ? info.names.join('、') || '无可见工具' :
- info.registryError ? '注册表读取失败' : '未取得实时清单'),
- hint && h('small', null, hint),
  info.state && h('div', null, ['外部调用', info.name, stateLabels[info.state], info.since && new Date(info.since).toLocaleString()].filter(Boolean).join(' · ')),
  info.state === 'waiting' && info.deadline && h('div', null, '截止 ', new Date(info.deadline).toLocaleString()),
  info.recoverable && h('div', null,
  h('p', null, info.resultReceived ? '已收到回填，请核对后续生成状态。' : '未确认回填，请先核对插件是否已执行。'),
  h('p', null, '调用 ID ', info.callId),
  h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy || dirty || loading, onClick: recover },
- dirty ? '请先保存设置' : '已核对，解除等待')),
+ dirty ? '请先保存设置' : '确认并结束等待')),
+ h('div', null, '策略 · ', TOOL_POLICIES[info.policy], info.external ? ' · 外部工具已注册' : ''),
+ h('div', null, '当前 Agent · ', info.names ? info.names.join('、') || '无可见工具' :
+ info.registryError ? '注册表读取失败' : '未取得实时清单'),
+ hint && h('div', { className: 'bbh-note' }, hint),
  h('div', null, info.count == null ? '调用记录不可用' : `已记录 ${info.count} 次调用，最多显示最近 20 次`),
  ...info.recent.map((call, i) => h('div', { className: 'bbh-item-sub', key: i },
  [call.name, stateLabels[call.status], call.ms != null && `${call.ms} ms`].filter(Boolean).join(' · '))),
@@ -339,7 +345,6 @@ module.exports = { ToolDetails, stateLabels }
     __modules["./sessions.js"] = function (module, exports, require) {
 const React = require('react')
 const h = React.createElement
-const { shortSession } = require('./helpers.js')
 const { ToolDetails, stateLabels } = require('./tools.js')
 const PAGE_SIZE = 20
 
@@ -354,7 +359,7 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
  if (pendingOnly && !['timed_out', 'interrupted', 'waiting', 'received'].includes(chat.tool_state)) return false
  if (plugin && plugin !== chat.client_id) return false
  if (!needle) return true
- return [chat.client_label, chat.client_id, chat.chat_id, chat.task_id, chat.title, chat.session_id]
+ return [chat.client_label, chat.client_id, chat.chat_id, chat.task_id, chat.title, chat.session_id, chat.model, chat.agent_preset, chat.cwd]
  .some(value => String(value ?? '').toLowerCase().includes(needle))
  })
  filtered.sort((a, b) => Number(!!b.changes?.length) - Number(!!a.changes?.length))
@@ -385,13 +390,11 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
  filtered.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE).map(chat => h('div', { key: `${chat.client_id}\u0000${chat.chat_id}\u0000${chat.task_id}`, className: 'bbh-item' },
  h('div', { className: 'bbh-item-main' },
  h('div', { className: 'bbh-item-title' }, chat.title || '未命名聊天'),
- h('div', { className: 'bbh-item-sub' }, `${chat.client_label} · ${chat.chat_id}${chat.task_id !== 'default' ? ` · ${chat.task_id}` : ''}`),
- h('div', { className: 'bbh-item-meta' },
- [chat.session_id ? shortSession(chat.session_id) : '未绑定', chat.task_id === 'shared' ? '共享会话' : '', chat.has_snapshot ? '有快照' : '', stateLabels[chat.tool_state], chat.fixed_rule_types.length ? `规则 ${chat.fixed_rule_types.join('、')}` : '', chat.updated_at ? new Date(chat.updated_at).toLocaleString() : ''].filter(Boolean).join(' · ')),
- chat.session_id && h('div', { className: 'bbh-item-sub' },
- [chat.model, chat.agent_preset, chat.cwd].filter(Boolean).join(' · ')),
+ h('div', { className: 'bbh-item-sub' },
+ [chat.client_label, chat.model, chat.agent_preset === 'ptc' ? 'PTC' : chat.agent_preset, !chat.session_id && '未绑定',
+ chat.task_id === 'shared' && '共享会话', stateLabels[chat.tool_state]].filter(Boolean).join(' · ')),
  !!chat.changes?.length && h('div', { className: 'bbh-error' },
- '绑定与新配置不同：', chat.changes.join('，'), ' ',
+ '新配置：', chat.changes.join('，'), ' ',
  h('button', { className: 'bbh-btn secondary', disabled: busy || dirty,
  onClick: () => {
  const impact = chat.task_id === 'shared' ? '该插件的所有共享聊天' : chat.chat_id
@@ -399,12 +402,18 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
  void action('reset_binding', { client_id: chat.client_id, chat_id: chat.chat_id, task_id: chat.task_id, session_id: chat.session_id, rebuild: true })
  }
  },
- }, '重建绑定')),
+ }, '应用新配置')),
  chat.session_id && h(ToolDetails, { key: chat.session_id, chat, rpc, busy, action, dirty }),
- ),
  h('details', { className: 'bbh-fold' },
- h('summary', null, '操作'),
- h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void viewRules(chat) }, '查看规则'),
+ h('summary', null, '更多操作'),
+ h('div', { className: 'bbh-item-meta' },
+ ...['聊天 ID · ' + chat.chat_id, chat.session_id && '会话 ID · ' + chat.session_id,
+ chat.task_id && '任务 · ' + chat.task_id, chat.cwd && '工作区 · ' + chat.cwd,
+ chat.updated_at && '更新于 ' + new Date(chat.updated_at).toLocaleString(),
+ chat.has_snapshot && '有快照', chat.fixed_rule_types.length && '固定规则 · ' + chat.fixed_rule_types.join('、')]
+ .filter(Boolean).map(text => h('div', { key: text }, text))),
+ h('div', { className: 'bbh-actions' },
+ h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void viewRules(chat) }, '查看固定规则'),
  h('button', {
  type: 'button',
  className: 'bbh-btn secondary',
@@ -412,12 +421,13 @@ function Sessions({ initialPlugin, chats, busy, action, viewRules, rpc, dirty })
  onClick: () => {
  const shared = chat.task_id === 'shared' || String(chat.chat_id).startsWith('shared:')
  const message = shared
- ? `该插件跨聊天共享会话。重置会清除 ${chat.client_label} 的共享窗口，影响该插件所有聊天；DSH 历史会保留。继续？`
- : `重置 ${chat.client_label} / ${chat.chat_id} 的桥接绑定？DSH 历史会保留。`
+ ? `该插件跨聊天共享会话。解除 ${chat.client_label} 的共享绑定将影响所有聊天，DSH 历史保留。继续？`
+ : `解除 ${chat.client_label} / ${chat.chat_id} 的桥接绑定？DSH 历史会保留。`
  if (!window.confirm(message)) return
  void action('reset_binding', { client_id: chat.client_id, chat_id: chat.chat_id, task_id: chat.task_id, session_id: chat.session_id })
  },
- }, '重置绑定'),
+ }, '解除会话绑定')),
+ ),
  ),
  )),
  ),
@@ -545,10 +555,26 @@ function Panel(props) {
  const [status, setStatus] = React.useState(null)
  const [form, setForm] = React.useState(formFrom(null))
  const [sessionPlugin, setSessionPlugin] = React.useState('')
- const [tab, setTab] = React.useState('general')
+ const [tab, selectTab] = React.useState('general')
  const [busy, setBusy] = React.useState(false)
  const [error, setError] = React.useState('')
- const [notice, setNotice] = React.useState('')
+ const [notice, showNotice] = React.useState(null)
+ const page = React.useRef(0)
+ const revision = page.current
+ const setTab = next => {
+ if (next === tab) return
+ page.current++
+ showNotice(null)
+ selectTab(next)
+ }
+ const setNotice = (text, pinned = false) => {
+ if (revision === page.current) showNotice(text ? { text, pinned } : null)
+ }
+ React.useEffect(() => {
+ if (!notice || notice.pinned) return
+ const timer = setTimeout(() => showNotice(null), 4000)
+ return () => clearTimeout(timer)
+ }, [notice])
  const [rules, setRules] = React.useState(null)
  const rulesRef = React.useRef(null)
  const [dangerText, setDangerText] = React.useState('')
@@ -656,7 +682,7 @@ function Panel(props) {
  setNotice('')
  try {
  const message = await operation()
- setNotice(message ?? '')
+ if (typeof message === 'string' && message) setNotice(message)
  await load(!saved && dirty)
  return true
  } catch (err) {
@@ -734,7 +760,8 @@ function Panel(props) {
  if (affected.length) {
  setSessionPlugin(edited.length === 1 ? edited[0].id : '')
  setTab('clients')
- return `设置已保存。${affected.length} 个绑定沿用旧配置。可保留，或在下方重建指定绑定。`
+ showNotice({ text: `已保存。${affected.length} 个会话沿用旧配置，按需选择「应用新配置」。` })
+ return ''
  }
  return needsRestart(result.status) ? '' : '设置已保存。'
  }, true)
@@ -789,9 +816,9 @@ function Panel(props) {
  const enableMobile = () => run('启用局域网访问', async () => {
  const value = await callAction('enable_mobile_access')
  const urls = (value.urls || []).join('  ')
- return value.token
- ? `已开启并重启。地址：${urls}；令牌：${value.token}（只显示一次，请立即保存）`
- : `已开启并重启。地址：${urls}；沿用现有令牌。`
+ setNotice(value.token
+ ? `地址：${urls}\n令牌：${value.token}（离开此页后隐藏，请立即保存）`
+ : `已开启并重启。地址：${urls}，沿用现有令牌。`, true)
  })
 
  const disableMobile = () => run('关闭局域网访问', async () => {
@@ -801,7 +828,7 @@ function Panel(props) {
 
  const rotateAuthToken = () => run('生成桥接令牌', async () => {
  const value = await callAction('rotate_auth_token')
- return `新令牌：${value.token}（只显示一次，请复制到客户端）`
+ setNotice(`新令牌：${value.token}（离开此页后隐藏，请立即保存）`, true)
  })
 
  const startPairing = () => run('生成配对码', async () => {
@@ -827,7 +854,7 @@ function Panel(props) {
  const showLogPath = async () => {
  try {
  const value = await callAction('open_log')
- setNotice(`日志路径：${value.path}`)
+ setNotice(`日志路径：${value.path}`, true)
  setError('')
  } catch (err) {
  setError(`读取日志路径失败：${errorText(err)}`)
@@ -869,14 +896,14 @@ function Panel(props) {
  h('input', { className: 'bbh-input', value, onChange: e => onChange(e.target.value) }))
  }
  const hint = value === ''
- ? '工具跟随所选预设，执行权限由 DSH 策略决定。'
+ ? ''
  : selected?.broken
  ? `当前预设不可用：${selected.broken}`
  : selected?.description || (info === null
  ? '正在读取可用预设…'
  : rows.length === 0
  ? '宿主没有返回可用预设。'
- : '工具跟随所选预设，执行权限由 DSH 策略决定。')
+ : '')
  const options = [h('option', { key: 'empty', value: '' }, '跟随 DSH 默认')]
  if (value && !selected) {
  options.push(h('option', { key: 'current', value }, `${value}（当前）`))
@@ -918,7 +945,7 @@ function Panel(props) {
  h('strong', null, status.running ? '运行中' : '未运行'),
  h('span', { className: 'bbh-status-meta' }, status.active ? `${status.active.host}:${status.active.port}` : '未监听'),
  h('span', { className: 'bbh-status-meta' }, `v${status.version}`),
- h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void load(dirty) }, dirty ? '刷新状态（保留修改）' : '刷新'),
+ h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void load(dirty) }, '刷新'),
  ),
 
  h('nav', { className: 'bbh-tabs', role: 'tablist' },
@@ -935,8 +962,9 @@ function Panel(props) {
  }, label)),
  ),
 
- error ? h('p', { className: 'bbh-error' }, error) : null,
- notice ? h('p', { className: 'bbh-notice' }, notice) : null,
+ error ? h('div', { className: 'bbh-actions bbh-error', role: 'alert' }, error,
+ h('button', { type: 'button', className: 'bbh-btn secondary', onClick: () => setError('') }, '关闭提示')) : null,
+ notice ? h('p', { className: 'bbh-notice', role: 'status' }, notice.text) : null,
 
  dirty || restartPending ? h('div', { className: 'bbh-savebar' },
  h('span', { className: 'bbh-savebar-state' }, dirty
@@ -1131,7 +1159,7 @@ function Panel(props) {
  h('div', { className: 'bbh-actions' },
  h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void showLogPath() }, '显示日志路径'),
  ),
- h('details', { className: 'bbh-fold', open: true },
+ h('details', { className: 'bbh-fold' },
  h('summary', null, '能力'),
  h('pre', { className: 'bbh-pre' }, JSON.stringify(status.capabilities, null, 2)),
  ),
