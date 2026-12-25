@@ -474,3 +474,18 @@ test('tool policy and callback wait limit round trip in panel settings', () => {
   assert.throws(() => sanitizeSettings({ toolWaitTimeoutMs: 4999 }, config))
   assert.throws(() => sanitizeSettings({ clientEndpoints: [{ ...clientEndpoints[0], toolPolicy: 'mix' }] }, config))
 })
+
+test('panel distinguishes bound configuration and current endpoint without exposing raw failure text', async () => {
+  const { bindingInfo, recordOutcome, recentFailures } = await import('../lib/session-health.js')
+  const engine = {}
+  const chat = { sessionId: 'id', agentPreset: 'ptc', cwd: 'old', provider: 'p', model: 'a', configuredSkill: '' }
+  const endpoint = { agentPreset: 'standard', cwd: 'new', provider: 'p', model: 'b', skillId: 'skill' }
+  const info = bindingInfo(engine, chat, endpoint, {})
+  assert.equal(info.model, 'p/a')
+  assert.equal(info.agent_preset, 'ptc')
+  assert.equal(info.changes.length, 4)
+  recordOutcome(engine, 'sample', { code: 'invalid_tool_session', message: 'PRIVATE', status: 400 })
+  assert.equal(JSON.stringify(recentFailures(engine)).includes('PRIVATE'), false)
+  recordOutcome(engine, 'sample')
+  assert.deepEqual(recentFailures(engine), {})
+})

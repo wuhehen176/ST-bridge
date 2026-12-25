@@ -338,3 +338,20 @@ test('snapshot reuse requires the original source on the live surface, independe
 })
 
 registerSnapshotTests(start, postDsh, dsh)
+
+test('stale source range blocks preview but original generation still receives the complete body', async t => {
+  const app = await start()
+  t.after(app.close)
+  const payload = {
+    messages: [{ role: 'user', content: 'KEEP_THIS_BODY' }],
+    dsh_session: dsh({ chat_id: 'attribution', request_id: 'unchanged' }),
+    dsh_context: { version: 1, sources: [{ kind: 'worldbook', message_index: 0, start: 0, end: 99, message_hash: messageHash('user', 'previous') }] },
+  }
+  const preview = await fetch(app.base + '/v1/bridge/context/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+  assert.equal(preview.status, 400)
+  assert.equal(app.sessions.size, 0)
+  const { json, response } = await postDsh(app.base, payload)
+  assert.equal(response.status, 200)
+  assert.equal(json.bridge.context.ignored_sources, 1)
+  assert.ok(app.sessions.get(json.dsh_session.session_id).prompts[0].includes('KEEP_THIS_BODY'))
+})

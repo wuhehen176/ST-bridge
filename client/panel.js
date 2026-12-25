@@ -21,6 +21,7 @@ function Panel(props) {
   rpcRef.current = props.rpcCall
   const [status, setStatus] = React.useState(null)
   const [form, setForm] = React.useState(formFrom(null))
+  const [sessionPlugin, setSessionPlugin] = React.useState('')
   const [tab, setTab] = React.useState('general')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
@@ -43,13 +44,24 @@ function Panel(props) {
     return result.value
   }, [])
 
-  const load = React.useCallback(async () => {
+  React.useEffect(() => {
+    if (tab !== 'clients' && tab !== 'endpoints') return
+    let cancelled = false
+    rpc('status').then(value => {
+      if (!cancelled) setStatus(current => ({ ...current, chats: value.chats, failures: value.failures }))
+    }).catch(err => { if (!cancelled) setError(errorText(err)) })
+    return () => { cancelled = true }
+  }, [tab, rpc])
+
+  const load = React.useCallback(async (keepDraft = false) => {
     try {
       const value = await rpc('status')
       const next = formFrom(value)
       setStatus(value)
-      setForm(next)
-      setSavedFingerprint(JSON.stringify(next))
+      if (!keepDraft) {
+        setForm(next)
+        setSavedFingerprint(JSON.stringify(next))
+      }
       setError('')
     } catch (err) {
       setError(errorText(err))
@@ -115,14 +127,14 @@ function Panel(props) {
 
   const setField = (key, value) => setForm(current => ({ ...current, [key]: value }))
 
-  const run = async (label, operation) => {
+  const run = async (label, operation, saved = false) => {
     setBusy(true)
     setError('')
     setNotice('')
     try {
       const message = await operation()
       setNotice(message ?? '')
-      await load()
+      await load(!saved && dirty)
       return true
     } catch (err) {
       setError(`${label}失败：${errorText(err)}`)
@@ -191,12 +203,23 @@ function Panel(props) {
     if (form.clearAuthToken) payload.clearAuthToken = true
     const result = await rpc('save', { settings: payload })
     setRawLoaded(false)
+    const edited = payload.clientEndpoints.filter(entry => {
+      const old = status.service.clientEndpoints?.find(item => item.id === entry.id)
+      return old && ['model','provider','agentPreset','cwd','skillId'].some(key => (old[key] || '') !== (entry[key] || ''))
+    })
+    const affected = result.status.chats.filter(chat => chat.changes?.length && edited.some(entry => entry.id === chat.client_id))
+    if (affected.length) {
+      setSessionPlugin(edited.length === 1 ? edited[0].id : '')
+      setTab('clients')
+      return `设置已保存。${affected.length} 个绑定沿用旧配置。可保留，或在下方重建指定绑定。`
+    }
     return needsRestart(result.status) ? '' : '设置已保存。'
-  })
+  }, true)
 
   const callAction = (action, payload) => rpc('action', { action, ...payload })
   const action = (name, payload) => run(`操作 ${name}`, async () => {
     await callAction(name, payload)
+    if (payload?.rebuild) return '已解除旧绑定，下次请求将使用新配置。'
     return name === 'restart' ? '桥接已重启。' : '操作完成。'
   })
 
@@ -308,7 +331,7 @@ function Panel(props) {
     const result = await rpc('save_raw', { settings: parsed })
     setRawLoaded(false)
     return needsRestart(result.status) ? '' : '已保存原始配置。'
-  })
+  }, true)
 
   const chats = status?.chats ?? []
   const dirty = savedFingerprint !== '' && JSON.stringify(form) !== savedFingerprint
@@ -372,7 +395,7 @@ function Panel(props) {
           h('strong', null, status.running ? '运行中' : '未运行'),
           h('span', { className: 'bbh-status-meta' }, status.active ? `${status.active.host}:${status.active.port}` : '未监听'),
           h('span', { className: 'bbh-status-meta' }, `v${status.version}`),
-          h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void load() }, '刷新'),
+          h('button', { type: 'button', className: 'bbh-btn secondary', disabled: busy, onClick: () => void load(dirty) }, dirty ? '刷新状态（保留修改）' : '刷新'),
         ),
 
     h('nav', { className: 'bbh-tabs', role: 'tablist' },
@@ -383,6 +406,7 @@ function Panel(props) {
         'aria-selected': tab === key,
         className: tab === key ? 'bbh-tab is-on' : 'bbh-tab',
         onClick: () => {
+          setSessionPlugin('')
           setTab(key)
         },
       }, label)),
@@ -496,9 +520,10 @@ function Panel(props) {
     status === null ? null : tab === 'endpoints' ? renderEndpoints({
       Field, Check, status, form, endpointBase, setEndpointBase, setField,
       modelCatalog, workspaceOptions, agentPresetField, setNotice, setError,
+      showSessions: id => { setSessionPlugin(id); setTab('clients') },
     }) : null,
 
-    status && tab === 'clients' && h(Sessions, { chats, busy, action, viewRules, rpc, dirty }),
+    status && tab === 'clients' && h(Sessions, { initialPlugin: sessionPlugin, chats, busy, action, viewRules, rpc, dirty }),
     status && tab === 'context' && h(Context, {
       form, setField, busy, rotateSnapshotMarker, presets, loadPresets, action, viewRules,
     }),

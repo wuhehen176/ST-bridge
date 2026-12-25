@@ -53,7 +53,7 @@ async function start(t, { multi = false, unavailable = false, ptc = false } = {}
       const ctx = { on: (name, fn) => { listeners.set(name, fn); return () => {} }, tools: unavailable ? {} : {
         getAll: agent => {
           assert.equal(agent, sessions.get(options.sessionId))
-          return ptc ? [{ name: 'run_code' }] : [...definitions.values()]
+          return (ptc || options.meta.agentPreset === 'ptc') ? [{ name: 'run_code' }] : [...definitions.values()]
         },
         restrict: filter => { assert.deepEqual(filter, { allow: [] }); return () => {} },
         guard: fn => { assert.ok(fn({ name: 'shell' })); assert.equal(fn({ name: 'insertRow' }), undefined); return () => {} },
@@ -344,4 +344,31 @@ test('old interrupted handoff is diagnosed from DSH events without disclosing co
   assert.equal(info.recent[0].status, 'failed')
   assert.equal(info.count, 1)
   assert.doesNotMatch(JSON.stringify(info), /private|manual reconciliation/)
+})
+
+test('rebuilding a stale PTC binding isolates identical retries and keeps the old Agent', async t => {
+  const app = await start(t)
+  const { engine, store } = app
+  const endpoint = { id: 'shujuku', label: 'db', enabled: true, agentPreset: 'ptc' }
+  engine.config.clientEndpoints = [endpoint]
+  const panel = new PanelController({ config: { ...engine.config, stateDir: engine.config.cwd }, engine, store,
+    serverControl: { isRunning: () => true }, ctx: {}, log() {} })
+  const input = initial()
+  assert.equal((await app.post(input)).status, 409)
+  const old = store.listChats()[0]
+  endpoint.agentPreset = 'standard'
+  assert.match((await app.post(input)).body.error.message, /ptc.*standard.*重建/)
+  const status = panel.status()
+  assert.equal(status.failures.shujuku.status, 409)
+  assert.deepEqual(status.chats[0].changes, ['预设 → standard'])
+  const reset = { ...input.dsh_session, action: 'reset_binding', session_id: old.sessionId, rebuild: true }
+  await assert.rejects(panel.action({ ...reset, session_id: 'stale' }), /绑定已变化/)
+  await panel.action(reset)
+  const first = await app.post(input)
+  assert.equal(first.status, 200)
+  assert.notEqual(first.body.dsh_session.session_id, old.sessionId)
+  assert.equal(app.sessions.get(old.sessionId).prompts.length, 0)
+  assert.equal(panel.status().failures.shujuku, undefined)
+  await assert.rejects(panel.action({ ...reset, session_id: first.body.dsh_session.session_id }), /核对/)
+  assert.equal((await app.post(reply(first, input))).status, 200)
 })

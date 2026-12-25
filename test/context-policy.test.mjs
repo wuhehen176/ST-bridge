@@ -257,3 +257,19 @@ test('adapter preserves image parts while cleaning text tags', async () => {
   assert.match(result.body.messages[0].content[0].text, /before/)
   assert.doesNotMatch(result.body.messages[0].content[0].text, /bbi_image/)
 })
+
+test('only original generation may discard stale attribution, never message text', async () => {
+  const raw = [{ role: 'system', content: 'world data' }, { role: 'user', content: 'go' }]
+  const sources = await sourceParts(raw, [{ content: 'world data', uid: 1, world: 'book' }])
+  const { messages } = normalizeMessages([{ role: 'system', content: 'new' }, raw[1]])
+  const metadata = { version: 1, sources }
+  assert.throws(() => parseContextRequest(metadata, messages), /第 1 条.*长度 3/)
+  const options = { generation: true }
+  assert.throws(() => parseContextRequest({ ...metadata, profile_id: 'custom' }, messages, options), /来源区间/)
+  const request = parseContextRequest(metadata, messages, options)
+  const audit = contextAudit(messages, 0, request, { id: 'original', replace: {} }, [], [])
+  assert.equal(audit.ignored_sources, 1)
+  assert.equal(audit.input_chars, 5)
+  assert.equal(messages[0].text, 'new')
+  assert.throws(() => parseContextRequest({ version: 1, sources: [{ ...sources[0], start: -1 }] }, messages, options), /区间无效/)
+})

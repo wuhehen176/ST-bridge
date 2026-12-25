@@ -9,7 +9,10 @@ const modules = ['theme.js', 'helpers.js', 'endpoints.js', 'tools.js', 'sessions
 const check = process.argv.includes('--check')
 
 const parts = modules.map(name => {
-  const source = readFileSync(join(root, 'client', name), 'utf8')
+  // Compact leading indentation in the generated bundle, preserving multiline literals.
+  const input = readFileSync(join(root, 'client', name), 'utf8')
+  const multiline = input.split('\n').some(line => (line.split('`').length - 1) % 2)
+  const source = multiline ? input : input.replace(/^ {2,}/gm, ' ')
   return `    __modules[${JSON.stringify(`./${name}`)}] = function (module, exports, require) {\n${source}\n    }`
 })
 
